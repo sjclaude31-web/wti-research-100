@@ -27,10 +27,12 @@ if __name__ == "__main__":
     w = webview.create_window("WTI Desk", os.path.join(HERE, "ui", "index.html"), js_api=Api(), width=1240, height=820, min_size=(960, 640))
     if "--smoke" in sys.argv:                                  # open the real window, check the page drew, then quit
         def check():
-            import time; r = ""
-            for _ in range(40):
+            import time; r = ""; ok = False
+            for _ in range(80):
                 time.sleep(1); r = w.evaluate_js("document.body.innerText") or ""
-                if "WTI" in r and len(r) > 200: break
-            print("SMOKE", "OK" if len(r) > 200 else "FAILED", repr(r[:400])); open(os.environ.get("SMOKE_OUT", "smoke.txt"), "w").write(r); os._exit(0 if len(r) > 200 else 1)
+                ok = "failed their final test" in r and "Prices to" in r and "US 2-year note" in r      # real results on screen, not the loading page
+                if ok: break
+            with open(os.environ.get("SMOKE_OUT", "smoke.txt"), "w") as f: f.write(("SMOKE OK\n" if ok else "SMOKE FAILED\n") + r)
+            time.sleep(6); os._exit(0 if ok else 1)
         webview.start(check)
     else: webview.start()

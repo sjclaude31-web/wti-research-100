@@ -3,13 +3,17 @@ on: { push: { paths: ["desk/**", "research/lab.py", "supply_news.py", ".github/w
 permissions: { contents: write }
 jobs:
   build:
-    strategy: { fail-fast: false, matrix: { include: [ { os: macos-14, arch: arm64 }, { os: macos-15-intel, arch: x86_64 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: macos-15, arch: arm64, np: macosx_11_0_arm64 }, { os: macos-15-intel, arch: x86_64, np: macosx_10_13_x86_64 } ] } }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
       - run: pip install -r desk/requirements.txt pyinstaller
+      - name: Use the numpy build that also runs on older macOS
+        run: |
+          pip download "numpy==$(python -c 'import numpy; print(numpy.__version__)')" --platform ${{ matrix.np }} --only-binary=:all: --no-deps -d np
+          pip install --force-reinstall --no-deps np/*.whl
       - run: python desk/main.py --selftest
       - run: >
           pyinstaller --noconfirm --windowed --name "WTI Desk" --paths desk --paths research --paths .
@@ -19,7 +23,10 @@ jobs:
         run: |
           "dist/WTI Desk.app/Contents/MacOS/WTI Desk" --selftest
           export WTI_DESK_HOME="$RUNNER_TEMP/home" SMOKE_OUT="$RUNNER_TEMP/smoke.txt"; mkdir -p "$WTI_DESK_HOME"
-          ("dist/WTI Desk.app/Contents/MacOS/WTI Desk" --smoke & P=$!; sleep 25; screencapture -x "$RUNNER_TEMP/shot.png" || true; wait $P)
+          "dist/WTI Desk.app/Contents/MacOS/WTI Desk" --smoke & P=$!
+          for i in $(seq 100); do [ -s "$SMOKE_OUT" ] && break; sleep 1; done
+          screencapture -x "$RUNNER_TEMP/shot-${{ matrix.arch }}.png" || true
+          R=0; wait $P || R=$?; head -c 1500 "$SMOKE_OUT"; exit $R
         timeout-minutes: 4
       - run: cd dist && ditto -c -k --keepParent "WTI Desk.app" "WTI-Desk-${{ matrix.arch }}.zip"
       - uses: actions/upload-artifact@v4
@@ -28,4 +35,5 @@ jobs:
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           gh release view mac-latest >/dev/null 2>&1 || gh release create mac-latest --title "WTI Desk for Mac" --notes "Newest build. Signals only, never places orders." || true
+          if [ -f "$RUNNER_TEMP/shot-${{ matrix.arch }}.png" ]; then gh release view mac-check >/dev/null 2>&1 || gh release create mac-check --prerelease --title "Build check screenshots" --notes "Automatic" || true; gh release upload mac-check "$RUNNER_TEMP/shot-${{ matrix.arch }}.png" --clobber; fi
           gh release upload mac-latest "dist/WTI-Desk-${{ matrix.arch }}.zip" --clobber
