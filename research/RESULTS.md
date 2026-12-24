@@ -87,3 +87,12 @@ Five textbook signals, equal weight, rules committed before the run (s3/alt_test
 2019-2026 beats 8% of random timings. Components, reported only: inventory surprise -0.33, inventory level -0.21, flow -0.12,
 crowding 0.49 (but -0.12 in 1990-2018), hedging pressure 0.33. Picking the best one now would be hindsight.
 All periods are now spent for these signals. The only clean test left for anything here is forward, on new data.
+
+# Swarm 4: cross-commodity positioning and energy fundamentals (s4/PREREG.md): nothing admitted
+Development 1990-2018, net of costs. The 2019-2026 holdout was NOT opened and stays unspent for these families.
+- CFTC positioning ranked across 21 commodities, 5 specs: Sharpe -0.03 to -0.68 (about zero before costs).
+- EIA fundamentals on crude, products and natural gas, 9 specs: best 0.46 (product supplied), below the 0.5 bar.
+
+# Forward paper test (research/forward/), started on data of 2026-12-23
+The frozen carry+trend rule on current Yahoo data: 47 markets, 36 tradable. Simulated money only; no result yet.
+Pass bar (forward/README.md): 12 months, net Sharpe >= 0.5, max drawdown <= 20%. Run paper.py each weekday.

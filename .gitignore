@@ -11,3 +11,5 @@ my_data/
 research/s3/locked/
 data/alt/
 research/s4/locked/
+!research/forward/ledger.csv
+!research/forward/performance.csv
