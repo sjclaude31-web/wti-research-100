@@ -1,0 +1,7 @@
+__pycache__/
+*.csv
+*.pkl
+news/
+research/locked/
+engine_state.json
+seen.json
