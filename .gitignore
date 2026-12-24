@@ -9,3 +9,4 @@ my_data/
 .venv/
 !desk/feed_validation.csv
 research/s3/locked/
+data/alt/
