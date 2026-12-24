@@ -2,8 +2,16 @@
 
 ## Run the app
 
-Download this repo (green **Code** button, **Download ZIP**), extract it, and double-click `start_windows.bat`.
-On Mac or Linux: `pip install -r requirements.txt`, then `python -m streamlit run app.py`.
+**Mac:** open Terminal, paste this, and press Return. Next time, just double-click `start_mac.command` in the `WTI-desk` folder in your home folder.
+
+```bash
+mkdir -p ~/WTI-desk && curl -fsSL https://github.com/sjclaude31-web/wti-research-100/archive/refs/heads/main.tar.gz | tar xz --strip-components=1 -C ~/WTI-desk && open ~/WTI-desk && ~/WTI-desk/start_mac.command
+```
+
+Pasting it again updates the app and keeps your log.
+
+**Windows:** green **Code** button, **Download ZIP**, extract it, and double-click `start_windows.bat`.
+
 Your trade log is saved in the `my_data` folder, which git ignores.
 
 ## What is here

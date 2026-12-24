@@ -45,7 +45,7 @@ with st.sidebar:
 ready = bool(S.cl1 and S.cl2 and S.atr)
 
 st.title("WTI desk")
-t1, t2, t3, t4 = st.tabs(["1. Scan the news", "2. Check a trade", "3. My calls", "4. Review"])
+t1, t2, t3, t4 = st.tabs(["Scan the news", "Check a trade", "My calls", "Review"])
 
 with t1:
     a, b = st.columns(2)
@@ -116,7 +116,7 @@ with t2:
 
 with t3:
     log = cc._read()
-    if log.empty: st.info("No calls yet. Save one in tab 2, including trades you pass on.")
+    if log.empty: st.info("No calls yet. Save one under Check a trade, including trades you pass on.")
     else:
         op = log[log["r_multiple"].isna()]
         st.subheader(f"Open: {len(op)}")

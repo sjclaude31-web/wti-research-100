@@ -20,5 +20,5 @@ if errorlevel 1 (
   )
 )
 echo Opening the app in your browser. Keep this window open while you use it.
-"%PY%" -m streamlit run app.py --browser.gatherUsageStats false --server.address localhost
+"%PY%" -m streamlit run app.py --browser.gatherUsageStats false --server.showEmailPrompt false --server.address localhost
 pause
