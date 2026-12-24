@@ -23,7 +23,8 @@ WTI crude research: decision tools plus backtests. **No strategy here passed its
 | `supply_news.py` | Chokepoint, SEC filing and news scanner |
 | `wti_engine.py` | Carry signal and position monitor (signals only, sends no orders) |
 | `oil_desk.py`, `capiq_news.py` | Earlier tools |
-| `research/RESULTS.md` | Backtest results, including the failed out-of-sample test |
+| `research/RESULTS.md` | Backtest results, including the failed out-of-sample tests |
+| `research/s3/` | Forward-curve, spread, positioning and inventory tests (no usable edge) |
 
 Set the `WTI_DIR` environment variable to the folder where logs should be saved (default: current folder).
 

@@ -76,3 +76,14 @@ Holdout beats 25% of random timings. Red team found no look-ahead but put the de
 Kelly: on a shrunk Sharpe of 0.06, full Kelly is a 6% vol target and quarter Kelly 1.4%, which is close to not trading.
 "WTI" here is the pysystemtrade December contract (rolled once a year), not the monthly front.
 2019-Mar 2024 is now spent for these families. COT positioning and EIA inventories were not tested (sites blocked).
+
+# Positioning (CFTC) + inventories (EIA) for WTI (s3/ALT_PREREG.md): FAILED
+Five textbook signals, equal weight, rules committed before the run (s3/alt_test.py).
+| Net Sharpe (max drawdown) | 1990-2018 | 2019-Mar 2024 | Apr 2024-Dec 2026 | 2019-2026 |
+|---|---|---|---|---|
+| Composite (the only judged model) | 0.21 (-38%) | 0.31 (-20%) | -0.21 (-12%) | 0.13 (-20%) |
+| Always long WTI, same sizing | 0.29 (-42%) | 0.46 (-22%) | 0.33 (-13%) | 0.41 (-22%) |
+
+2019-2026 beats 8% of random timings. Components, reported only: inventory surprise -0.33, inventory level -0.21, flow -0.12,
+crowding 0.49 (but -0.12 in 1990-2018), hedging pressure 0.33. Picking the best one now would be hindsight.
+All periods are now spent for these signals. The only clean test left for anything here is forward, on new data.
