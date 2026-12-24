@@ -8,3 +8,7 @@ then a red-team check for look-ahead. Final model = equal-risk average of admitt
 "Edge confirmed" only if SEALED net Sharpe >= 0.5 AND beats >= 95% of random timings AND max drawdown <= 20%. Otherwise the app says "not proven".
 Power warning: 2.7 years gives a standard error of about 0.6 on Sharpe, so one pass is encouraging, not proof.
 User's wish (Sharpe 2.0, 65% wins) is reported against, not optimised for.
+
+## Frozen before opening the sealed period
+Admitted: quant_ewmac, ml_ridge20 (equal average, desk/frozen.py). Rejected: reversal, spreads, turn-of-month, seasonality, value, skew.
+Markets: 23 of 39 (feed_validation.csv rule: daily corr >= 0.9 and bias <= 3%/yr). Sealed run: research/open_sealed.py, once.
