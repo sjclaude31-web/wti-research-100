@@ -8,6 +8,8 @@ Open Terminal, paste this, press Return:
 cd /tmp && curl -fL -o wti-desk.zip "https://github.com/sjclaude31-web/wti-research-100/releases/download/mac-latest/WTI-Desk-$(uname -m).zip" && mkdir -p ~/Applications && rm -rf ~/Applications/"WTI Desk.app" && ditto -x -k wti-desk.zip ~/Applications && open ~/Applications/"WTI Desk.app"
 ```
 
+**Windows:** download [WTI-Desk.exe](https://github.com/sjclaude31-web/wti-research-100/releases/download/windows-latest/WTI-Desk.exe) and double-click it. If a blue warning appears, choose More info, then Run anyway.
+
 It runs the frozen models on live Yahoo prices and follows them with simulated money. **The models failed their unseen test**, so the signals are for watching, not trading. It never places orders. Paste the command again to update.
 
 ## What is here

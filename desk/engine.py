@@ -11,7 +11,7 @@ CON = {"CL=F":("MCL",100),"BZ=F":("BZ",1000),"HO=F":("MHO",4200),"RB=F":("MRB",4
  "6E=F":("M6E",12500),"6J=F":("MJY",1250000),"6B=F":("M6B",6250),"6A=F":("M6A",10000),"6C=F":("MCD",10000),"6S=F":("MSF",12500),"6N=F":("6N",100000),"6M=F":("6M",500000)}
 
 def home():
-    d = os.environ.get("WTI_DESK_HOME") or os.path.join(os.path.expanduser("~"), *(["Library", "Application Support"] if sys.platform == "darwin" else [".local", "share"]), "WTI Desk")
+    u = os.path.expanduser("~"); d = os.environ.get("WTI_DESK_HOME") or os.path.join({"darwin": os.path.join(u, "Library", "Application Support"), "win32": os.environ.get("APPDATA") or u}.get(sys.platform, os.path.join(u, ".local", "share")), "WTI Desk")
     os.makedirs(d, exist_ok=True); return d
 def _load(n, default):
     try: return json.load(open(os.path.join(home(), n)))
@@ -25,6 +25,7 @@ def save_settings(n):
     for k, lo, hi in (("account", 100, 1e8), ("risk", .25, 2)):
         try: s[k] = float(np.clip(float(n[k]), lo, hi))
         except (KeyError, TypeError, ValueError): pass
+    if n.get("tour"): s["tour"] = True
     _save("settings.json", s)
 
 def demo_prices():
@@ -79,7 +80,7 @@ def state(refresh=False, demo=False):
         s = side[k]; run = (s != s.shift()).cumsum(); start = s.index[run == run.iloc[-1]][0]; c = CON[k]; usd = float(px[k].iloc[-1] * c[1]); wt = float(W[k].iloc[-1])
         out["signals"].append(dict(id=k, name=NAME[k], cls=cls[k], side={1: "LONG", -1: "SHORT"}.get(int(s.iloc[-1]), "FLAT"), strength=float(min(1, abs(np.mean([fs[m][k].iloc[-1] if fs[m][k].iloc[-1] == fs[m][k].iloc[-1] else 0 for m in fs])))), weight=wt, since=str(start.date()), price=float(px[k].iloc[-1]), chg=float(np.nan_to_num(ret[k].iloc[-1])),
             changed=bool(s.iloc[-1] != s.iloc[-2]), pnl=float(pn[k][start:].iloc[2:].sum() * r), micro=c[0], contract_usd=usd, contracts=float(wt * st["account"] / usd), why=[dict(model=m, score=float(np.clip(np.nan_to_num(fs[m][k].iloc[-1]), -1, 1)), text=frozen.why(m, ret[k], fs[m][k])) for m in fs]))
-        i = ret.index[-520:]; out["series"][k] = dict(d=[str(x.date()) for x in i], p=[round(float(x), 6) if x == x else None for x in px[k][i]], w=[round(float(x), 4) for x in W[k][i]])
+        i = ret.index[-520:]; out["series"][k] = dict(d=[str(x.date()) for x in i], p=[round(float(x), 6) if x == x else None for x in px[k][i]], w=[round(float(x), 4) for x in W[k][i]], c=[round(float(x), 6) for x in (pn[k][i] * r).cumsum()])
         g = np.sign(held[k][i]); q = (g != g.shift()).cumsum()
         for _, j in g.groupby(q).groups.items():
             if g[j[0]] and j[0] != i[0]: e = i[max(0, i.get_loc(j[0]) - 1)]; out["trades"].append(dict(id=k, name=NAME[k], side="LONG" if g[j[0]] > 0 else "SHORT", **{"in": str(e.date())}, out=None if j[-1] == i[-1] else str(j[-1].date()), entry=float(px[k][e]), exit=float(px[k][j[-1]]), pnl=float(pn[k][j].sum() * r)))

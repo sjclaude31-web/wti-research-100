@@ -30,9 +30,9 @@ if __name__ == "__main__":
             import time; r = ""; ok = False
             for _ in range(80):
                 time.sleep(1); r = w.evaluate_js("document.body.innerText") or ""
-                ok = "failed their final test" in r and "Prices to" in r and "US 2-year note" in r      # real results on screen, not the loading page
+                ok = "The models think" in r and "US 2-year note" in r and "Replay" in r      # real results on screen, not the loading page
                 if ok: break
-            with open(os.environ.get("SMOKE_OUT", "smoke.txt"), "w") as f: f.write(("SMOKE OK\n" if ok else "SMOKE FAILED\n") + r)
+            with open(os.environ.get("SMOKE_OUT", "smoke.txt"), "w", encoding="utf-8") as f: f.write(("SMOKE OK\n" if ok else "SMOKE FAILED\n") + r)
             time.sleep(6); os._exit(0 if ok else 1)
         webview.start(check)
     else: webview.start()

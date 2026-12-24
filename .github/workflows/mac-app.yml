@@ -1,4 +1,4 @@
-name: Build Mac app
+name: Build apps
 on: { push: { paths: ["desk/**", "research/lab.py", "supply_news.py", ".github/workflows/mac-app.yml"], branches: [main] }, workflow_dispatch: {} }
 permissions: { contents: write }
 jobs:
@@ -37,3 +37,30 @@ jobs:
           gh release view mac-latest >/dev/null 2>&1 || gh release create mac-latest --title "WTI Desk for Mac" --notes "Newest build. Signals only, never places orders." || true
           if [ -f "$RUNNER_TEMP/shot-${{ matrix.arch }}.png" ]; then gh release view mac-check >/dev/null 2>&1 || gh release create mac-check --prerelease --title "Build check screenshots" --notes "Automatic" || true; gh release upload mac-check "$RUNNER_TEMP/shot-${{ matrix.arch }}.png" --clobber; fi
           gh release upload mac-latest "dist/WTI-Desk-${{ matrix.arch }}.zip" --clobber
+  windows:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: pip install -r desk/requirements.txt pyinstaller
+      - run: python desk/main.py --selftest
+      - run: >
+          pyinstaller --noconfirm --windowed --onefile --name "WTI-Desk" --paths desk --paths research --paths .
+          --add-data "desk/ui;ui" --add-data "desk/track.json;."
+          --hidden-import supply_news --collect-data yfinance --collect-all curl_cffi desk/main.py
+      - name: Check the packaged app
+        timeout-minutes: 4
+        run: |
+          export WTI_DESK_HOME="$RUNNER_TEMP/home" SMOKE_OUT="$RUNNER_TEMP/smoke.txt"; mkdir -p "$WTI_DESK_HOME"
+          ./dist/WTI-Desk.exe --selftest
+          ./dist/WTI-Desk.exe --smoke & P=$!
+          for i in $(seq 110); do [ -s "$SMOKE_OUT" ] && break; sleep 1; done
+          powershell -Command "Add-Type -A System.Windows.Forms,System.Drawing; \$b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; \$m=New-Object Drawing.Bitmap \$b.Width,\$b.Height; [Drawing.Graphics]::FromImage(\$m).CopyFromScreen(0,0,0,0,\$m.Size); \$m.Save('shot-windows.png')" || true
+          R=0; wait $P || R=$?; head -c 1500 "$SMOKE_OUT"; exit $R
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view windows-latest >/dev/null 2>&1 || gh release create windows-latest --title "WTI Desk for Windows" --notes "Newest build. Practice signals only, never places orders."
+          gh release upload windows-latest dist/WTI-Desk.exe --clobber
+          [ -f shot-windows.png ] && gh release upload mac-check shot-windows.png --clobber || true

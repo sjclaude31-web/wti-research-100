@@ -1,454 +1,142 @@
-/* WTI Desk interface. Plain JavaScript, no dependencies. Data shape: see ../CONTRACT.md */
-(() => {
-'use strict';
-const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const WTI = 'CL=F', DAY = 864e5, HALF = 0.5;
-const TARGET = { sharpe: 2, trades_won: .65 }; // what this trader asked for
+(() => { 'use strict';
+const $ = (q, e = document) => e.querySelector(q), $$ = (q, e = document) => [...e.querySelectorAll(q)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])), clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const usd = (x, sign) => (x < 0 ? '−' : sign && x > 0 ? '+' : '') + '$' + Math.abs(x).toLocaleString('en-US', { maximumFractionDigits: 0 }), pct = (x, d = 1, sign) => +Math.abs(x * 100).toFixed(d) === 0 ? (0).toFixed(d) + '%' : (x < 0 ? '−' : sign && x > 0 ? '+' : '') + Math.abs(x * 100).toFixed(d) + '%';
+const price = p => p == null ? '–' : p >= 1000 ? p.toLocaleString('en-US', { maximumFractionDigits: 0 }) : p >= 10 ? p.toFixed(2) : p >= .1 ? p.toFixed(4) : p.toFixed(6);
+const day = d => d ? new Date(d.slice(0, 10) + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '–';
+const CLS = { Oil: 'Oil', Bond: 'Bonds', FX: 'Currencies', Metals: 'Metals', Ags: 'Farm goods', Equity: 'Shares' }, SIDE = { LONG: ['Up', 'L', '▲'], SHORT: ['Down', 'S', '▼'], FLAT: ['No view', 'F', '■'] };
+const HELP = { long: 'Long: the pretend account gains if the price rises.', short: 'Short: the pretend account gains if the price falls.', sharpe: 'Return compared with how bumpy the ride was. 0 means no reward for the risk, 1 is good, 2 is rare.', dd: 'The biggest fall from a high point to the next low.', null: 'We shuffled the timing of the same trades 1,000 times. This is how often the real timing did better. 50% is a coin flip.', won: 'Share of trades that made money. Trend models usually lose often and win big occasionally.', contract: 'Futures trade in whole contracts. If the model wants less than one, you can’t copy the trade at this account size.' };
+const S = { st: null, tab: 'markets', sel: 'CL=F', range: 250, q: '', f: 'all', per: 2, cur: null, timer: 0, busy: false, step: -1, fatal: null }; let api = null;
+const h = (t, k) => `<span class="help" data-h="${k}">${t}</span>`, sig = id => S.st.signals.find(s => s.id === id), acct = () => S.st.settings.account;
 
-/* ---------- formatting ---------- */
-const esc = s => String(s ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
-const ok = x => typeof x === 'number' && Number.isFinite(x);
-const num = x => { if (x === null || x === undefined || x === '') return null; x = +x; return Number.isFinite(x) ? x : null; };
-const arr = x => Array.isArray(x) ? x : [];
-const fix = (x, dp) => x.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp }).replace('-', '−');
-const pct = (x, dp = 1, sign) => { if (!ok(x)) return '–'; const v = +(x * 100).toFixed(dp) || 0; return (sign && v > 0 ? '+' : '') + fix(v, dp) + '%'; };
-const share = x => { x = Math.abs(x); return x && x < .01 ? 'under 1%' : pct(x, 0); };
-const usd = (x, sign) => { if (!ok(x)) return '–'; const v = Math.round(x) || 0; return (v < 0 ? '−' : sign && v > 0 ? '+' : '') + '$' + Math.abs(v).toLocaleString('en-US'); };
-const kusd = x => x >= 1e6 ? '$' + +(x / 1e6).toFixed(1) + 'M' : x >= 1e4 ? '$' + +(x / 1e3).toFixed(1) + 'k' : usd(x);
-const px = x => { if (!ok(x)) return '–'; const a = Math.abs(x); return fix(x, a >= 5000 ? 0 : a >= 10 ? 2 : a >= .1 ? 4 : 6); };
-const price = (id, x) => (id === WTI ? '$' : '') + px(x);
-const cts = x => x < .01 ? 'under 0.01' : x < 1 ? x.toFixed(2) : x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString('en-US');
-const T = d => Date.parse(String(d ?? '').slice(0, 10) + 'T00:00:00Z');
-const MON = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
-const date = (d, year = true) => { const t = typeof d === 'number' ? d : T(d); if (!Number.isFinite(t)) return '–'; const x = new Date(t); return x.getUTCDate() + ' ' + MON[x.getUTCMonth()] + (year ? ' ' + x.getUTCFullYear() : ''); };
-const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
-const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-const SIDE = { LONG: ['long', 'Long'], SHORT: ['short', 'Short'], FLAT: ['flat', 'Flat'] };
-const CLASS = { Ags: 'Farm goods', FX: 'Currencies', Equity: 'Shares', Bond: 'Bonds' };
-const clsName = c => CLASS[c] || c;
-const stance = side => { const [c, w] = SIDE[side] || SIDE.FLAT; return `<span class="st ${c}"><i aria-hidden="true"></i>${w}</span>`; };
-const sideOf = w => w > 0 ? 'LONG' : w < 0 ? 'SHORT' : 'FLAT';
-const WARN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.6 15 14H1z" fill="var(--warn)"/><path d="M8 6v4M8 11.6v.6" stroke="#191919" stroke-width="1.6" stroke-linecap="round"/></svg>';
-const empty = (t, d) => `<div class="empty"><b>${esc(t)}</b>${esc(d)}</div>`;
-
-/* ---------- state ---------- */
-const S = { st: null, view: 'today', cls: 'All', flats: false, open: null, acct: 0, risk: 1, busy: false, loading: false, t0: 0, sample: false, callError: null, fatal: null,
-  zoom: null, on: new Set(), tf: 'all', sort: ['in', -1], show: 25, span: 365, saving: 0, dismissed: null };
-let api = null;
-
-function tidy(raw) {
-  const o = x => x && typeof x === 'object' && !Array.isArray(x) ? x : {}, s = o(raw);
-  const pairs = (q, keys) => { q = o(q); const d = arr(q.d), out = { d: [], t: [] }; keys.forEach(k => out[k] = []);
-    d.forEach((x, i) => { const t = T(x), v = num(arr(q[keys[0]])[i]); if (Number.isFinite(t) && v !== null) { out.d.push(x); out.t.push(t); keys.forEach(k => out[k].push(num(arr(q[k])[i]) ?? 0)); } }); return out; };
-  const v = o(s.verdict), p = o(s.paper), r = o(s.risk), series = {};
-  Object.entries(o(s.series)).forEach(([k, q]) => series[k] = pairs(q, ['p', 'w']));
-  return {
-    generated: s.generated, data_to: s.data_to, stale: !!s.stale, error: s.error ? String(s.error) : null,
-    settings: { account: num(o(s.settings).account) || 10000, risk: num(o(s.settings).risk) || 1 },
-    verdict: { status: v.status, headline: v.headline || '', detail: v.detail || '', tests: arr(v.tests).map(t => { const c = { ...o(t) }; METRICS.forEach(([k]) => c[k] = num(c[k])); return c; }) },
-    signals: arr(s.signals).filter(x => x && x.id).map(x => ({ ...x, id: String(x.id), name: x.name || x.id, cls: x.cls || 'Other', side: SIDE[x.side] ? x.side : 'FLAT', strength: num(x.strength) || 0, weight: num(x.weight) || 0, price: num(x.price), chg: num(x.chg), pnl: num(x.pnl), contract_usd: num(x.contract_usd), contracts: Math.abs(num(x.contracts) || 0), why: arr(x.why).filter(Boolean).map(w => ({ ...w, score: clamp(num(w.score) || 0, -1, 1) })) })),
-    series, equity: { ...pairs(s.equity, ['v']), sections: arr(o(s.equity).sections).filter(x => x && Number.isFinite(T(x.from))) },
-    paper: { ...pairs(p, ['v']), start: p.start, value: num(p.value), today: num(p.today), maxdd: num(p.maxdd) },
-    models: arr(s.models).filter(m => m && m.id).map((m, i) => ({ id: String(m.id), name: m.name || m.id, text: m.text || '', sharpe: num(m.sharpe), color: i < 7 ? `var(--m${i})` : 'var(--flat)', ...pairs(m, ['v']) })),
-    trades: arr(s.trades).filter(t => t && t.id).map(t => ({ ...t, id: String(t.id), name: t.name || t.id, entry: num(t.entry), exit: num(t.exit), pnl: num(t.pnl) })),
-    risk: { vol: num(r.vol), gross: num(r.gross), worst_day: num(r.worst_day), by_class: o(r.by_class), stress: arr(r.stress).filter(Boolean).map(x => ({ name: x.name, pnl: num(x.pnl) })) },
-    ships: arr(s.ships).filter(Boolean).map(x => ({ ...x, per_day: num(x.per_day), vs_normal: num(x.vs_normal) }))
-  };
-}
-const hasData = s => !!s && !!(s.signals.length || s.equity.t.length);
-/* Server figures are for the saved settings; these rescale them to the sliders at once. */
-const kr = () => S.risk / S.st.settings.risk;
-const contracts = x => x.contracts * S.acct / S.st.settings.account * kr();
-const active = () => S.st.signals.filter(x => x.side !== 'FLAT');
-const allSmall = () => active().length > 1 && active().every(x => contracts(x) < HALF);
-const ranked = () => [...S.st.signals].sort((a, b) => (b.id === WTI) - (a.id === WTI) || (a.side === 'FLAT') - (b.side === 'FLAT') || Math.abs(b.weight) - Math.abs(a.weight));
-const modelName = id => S.st.models.find(m => m.id === id)?.name || String(id ?? '').replace(/^./, c => c.toUpperCase());
-const VERDICT = { not_proven: 'Not proven', confirmed: 'Held up on unseen data', failed: 'Failed its test' };
-const verdictWord = () => VERDICT[S.st.verdict.status] || 'Not tested yet';
-
-/* ---------- charts ---------- */
-let charts = [];
-const draw = (host, fn) => { if (!host) return; const run = () => fn(host, Math.max(200, host.clientWidth)); charts.push({ host, run }); run(); };
-const redraw = id => charts.find(c => c.host.id === id && c.host.isConnected)?.run();
-let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { hideTip(); charts = charts.filter(c => c.host.isConnected); charts.forEach(c => c.run()); }, 60); });
-const tip = $('#tip'), hideTip = () => { tip.hidden = true; };
-function showTip(x, y, html) { tip.innerHTML = html; tip.hidden = false; const b = tip.getBoundingClientRect(); tip.style.left = clamp(x + 14 + b.width > innerWidth - 8 ? x - b.width - 14 : x + 14, 8, innerWidth) + 'px'; tip.style.top = clamp(y - b.height - 10, 8, innerHeight - b.height - 8) + 'px'; }
-const tipRow = (v, label, color) => `<div>${color ? `<i style="background:${color}"></i>` : ''}<b>${esc(v)}</b><span>${esc(label)}</span></div>`;
-const near = (t, x) => { let a = 0, b = t.length - 1; while (a < b) { const m = (a + b) >> 1; if (t[m] < x) a = m + 1; else b = m; } return a && x - t[a - 1] < t[a] - x ? a - 1 : a; };
-function ticks(a, b, n) { const s = (b - a) / n || 1, p = 10 ** Math.floor(Math.log10(s)), q = [1, 2, 2.5, 5, 10].find(k => k * p >= s * .999) * p, o = []; for (let v = Math.ceil(a / q - 1e-9) * q; v <= b + q * 1e-9; v += q) o.push(+v.toPrecision(10) || 0); return o; }
-function logTicks(a, b) { const o = []; for (let k = -2; k < 9; k++) for (const m of [1, 2, 5]) { const v = m * 10 ** k; if (v >= a && v <= b) o.push(v); } return o.length > 2 ? o : ticks(a, b, 4).filter(v => v > 0); }
-function timeTicks(a, b, w) {
-  const n = Math.max(2, w / 80), m = (b - a) / (30.44 * DAY), step = [1, 2, 3, 6, 12, 24, 60, 120, 240].find(s => m / s <= n) || 240, o = [], d = new Date(a);
-  for (let i = Math.ceil((d.getUTCFullYear() * 12 + d.getUTCMonth()) / step) * step; ; i += step) { const t = Date.UTC(Math.floor(i / 12), i % 12, 1); if (t > b) break; if (t >= a) o.push([t, i % 12 === 0 ? String(i / 12) : MON[i % 12]]); }
-  return o.length < 2 ? [[a, date(a, false)], [b, date(b, false)]] : o;
-}
-const path = (xs, ys) => { let s = ''; for (let i = 0; i < xs.length; i++) s += (i ? 'L' : 'M') + xs[i].toFixed(1) + ' ' + ys[i].toFixed(1); return s; };
-const runs = w => { const o = []; w.forEach((v, i) => { const g = Math.sign(v), l = o[o.length - 1]; if (l && l.g === g) l.b = i; else o.push({ g, a: i, b: i }); }); return o; };
-
-/* one-year strip: up = long, down = short, height = size */
-function ribbon(id) {
-  const q = S.st.series[id]; if (!q || q.w.length < 2) return '';
-  const w = q.w.slice(-252), n = w.length, m = Math.max(...w.map(Math.abs)) || 1;
-  const area = g => { let s = 'M0 9'; w.forEach((v, i) => { const y = (9 - (Math.sign(v) === g ? v / m * 8 : 0)).toFixed(1); s += `L${i} ${y}L${i + 1} ${y}`; }); return s + `L${n} 9Z`; };
-  return `<svg class="ribbon" viewBox="0 0 ${n} 18" preserveAspectRatio="none" aria-hidden="true"><path d="${area(1)}" fill="var(--long)"/><path d="${area(-1)}" fill="var(--short)"/><path d="M0 9H${n}" stroke="var(--axis)" vector-effect="non-scaling-stroke"/></svg>`;
-}
-
-/* pointer and keyboard crosshair shared by all line charts */
-function crosshair(host, { n, xAt, at, show, hide, label }) {
-  const el = $('svg', host); let i = -1;
-  host.tabIndex = 0; host.setAttribute('role', 'group'); host.setAttribute('aria-label', label + '. Use left and right arrow keys to read values.');
-  const go = (k, y) => { i = clamp(k, 0, n - 1); const r = el.getBoundingClientRect(); show(i, r.left + xAt(i), y ?? r.top + 60); };
-  host.onpointermove = e => { const r = el.getBoundingClientRect(); go(at(e.clientX - r.left), e.clientY); };
-  host.onpointerleave = host.onblur = () => { hideTip(); hide(); };
-  host.onkeydown = e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); go(i < 0 ? n - 1 : i + d * (e.shiftKey ? Math.ceil(n / 20) : 1)); } };
-}
-
-const priceChart = (id, span, height, full) => (host, W) => {
-  const q = S.st.series[id], n = q ? q.t.length : 0;
-  if (n < 2) { host.innerHTML = empty('No price history yet', 'It appears after the next refresh.'); return; }
-  const end = q.t[n - 1], s = Math.min(n - 2, Math.max(0, q.t.findIndex(t => t >= end - span * DAY))), t = q.t.slice(s), p = q.p.slice(s), w = q.w.slice(s), N = t.length;
-  const R = 52, top = 8, H = height, sh = full ? 46 : 0, base = H - 20 - (sh ? sh + 14 : 0), pw = W - R;
-  let lo = Math.min(...p), hi = Math.max(...p); const pad = (hi - lo || Math.abs(hi) * .02 || 1) * .08; lo -= pad; hi += pad;
-  const X = v => (v - t[0]) / (t[N - 1] - t[0] || 1) * pw, Y = v => top + (hi - v) / (hi - lo) * (base - top);
-  const xs = t.map(X), mw = Math.max(...w.map(Math.abs)) || 1, mid = H - 20 - sh / 2; let g = '';
-  runs(w).forEach(r => { if (!r.g) return; const a = xs[r.a], b = xs[Math.min(N - 1, r.b + 1)]; g += `<rect x="${a.toFixed(1)}" y="${top}" width="${Math.max(1, b - a).toFixed(1)}" height="${base - top}" fill="var(--${r.g > 0 ? 'long' : 'short'})" opacity=".15"/>`; });
-  const tk = ticks(lo, hi, full ? 5 : 3), dp = Math.min(6, Math.max(0, ...tk.map(v => (String(v).split('.')[1] || '').length)));
-  tk.forEach(v => g += `<path class="grid" d="M0 ${Y(v)}H${pw}"/><text x="${pw + 7}" y="${Y(v) + 4}">${fix(v, dp)}</text>`);
-  timeTicks(t[0], t[N - 1], pw).forEach(([v, l]) => { const x = X(v); if (x < pw - 8) g += `<text x="${x}" y="${H - 4}" text-anchor="${x < 12 ? 'start' : 'middle'}">${l}</text>`; });
-  if (sh) {
-    const bar = k => { let d = ''; w.forEach((v, i) => { if (Math.sign(v) === k && i < N - 1) d += `M${xs[i].toFixed(1)} ${mid}V${(mid - v / mw * (sh / 2 - 2)).toFixed(1)}H${xs[i + 1].toFixed(1)}V${mid}Z`; }); return d; };
-    g += `<path d="${bar(1)}" fill="var(--long)"/><path d="${bar(-1)}" fill="var(--short)"/><path class="axis" d="M0 ${mid}H${pw}"/><text x="${pw + 7}" y="${mid - 3}">Size</text><text x="${pw + 7}" y="${mid + 10}">held</text>`;
-  }
-  g += `<path class="ln" stroke="var(--ink)" d="${path(xs, p.map(Y))}"/><circle class="dot" cx="${xs[N - 1]}" cy="${Y(p[N - 1])}" r="4.5" fill="var(--ink)"/>`;
-  host.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${g}<g class="cr" visibility="hidden"><path class="cross" d="M0 ${top}V${H - 20}"/><circle class="dot" r="4.5" fill="var(--ink)"/></g></svg>`;
-  const cr = $('.cr', host);
-  crosshair(host, { n: N, xAt: i => xs[i], at: x => near(xs, x), hide: () => cr.setAttribute('visibility', 'hidden'), label: 'Price chart with simulated long and short periods shaded',
-    show: (i, x, y) => { cr.setAttribute('visibility', 'visible'); cr.setAttribute('transform', `translate(${xs[i]} 0)`); cr.lastChild.setAttribute('cy', Y(p[i]));
-      showTip(x, y, `<p>${date(t[i])}</p>` + tipRow(price(id, p[i]), 'price') + `<div>${stance(sideOf(w[i]))}${w[i] ? `<span>${share(w[i])} of account</span>` : ''}</div>`); } });
-};
-
-const ALL = 'All models together';
-const lineSeries = () => [{ id: '', name: ALL, color: 'var(--ink)', t: S.st.equity.t, v: S.st.equity.v }, ...S.st.models.filter(m => S.on.has(m.id) && m.t.length > 1)];
-function equityChart(host, W) {
-  const eq = S.st.equity; if (eq.t.length < 2) { host.innerHTML = empty('No simulated history yet', 'Refresh to run the models over past prices.'); return; }
-  const [a, b] = S.zoom || [eq.t[0], eq.t[eq.t.length - 1]], R = 50, top = 26, h1 = 290, dTop = h1 + 34, h2 = 74, H = dTop + h2 + 22, w = W - R;
-  const X = v => (v - a) / (b - a) * w, inv = x => a + x / w * (b - a);
-  const cut = q => { const i0 = q.t.findIndex(t => t >= a); let i1 = q.t.length; while (i1 && q.t[i1 - 1] > b) i1--; if (i0 < 0 || i1 - i0 < 2) return null; const z = q.v[i0] || 1; return { ...q, t: q.t.slice(i0, i1), v: q.v.slice(i0, i1).map(v => Math.max(1e-6, v / z * 100)) }; };
-  const M = cut(lineSeries()[0]); if (!M) { host.innerHTML = empty('Nothing in this range', 'Choose a longer range.'); return; }
-  const list = [M, ...lineSeries().slice(1).map(cut).filter(Boolean)];
-  let lo = Infinity, hi = 0; list.forEach(q => q.v.forEach(v => { if (v < lo) lo = v; if (v > hi) hi = v; })); lo *= .97; hi *= 1.04;
-  const ly = Math.log(hi / lo), Y = v => top + Math.log(hi / v) / ly * (h1 - top); let g = '', pk = 0;
-  const dd = M.v.map(v => { pk = Math.max(pk, v); return v / pk - 1; }), dl = Math.min(-.01, ...dd), DY = v => dTop + v / dl * h2;
-  eq.sections.forEach((s, i) => { const nx = eq.sections[i + 1], f = Math.max(a, i ? T(s.from) : a), e = Math.min(b, nx ? T(nx.from) : b); if (e <= f) return; const x = X(f), ww = X(e) - x;
-    if (i % 2) g += `<rect x="${x}" y="0" width="${ww}" height="${dTop + h2}" fill="var(--wash)"/>`; if (i && T(s.from) > a) g += `<path class="axis" d="M${x} 0V${dTop + h2}"/>`;
-    if (ww > String(s.label).length * 6.6 + 10) g += `<text class="lab" x="${x + 6}" y="13">${esc(s.label)}</text>`; });
-  logTicks(lo, hi).forEach(v => g += `<path class="grid" d="M0 ${Y(v)}H${w}"/><text x="${w + 9}" y="${Y(v) + 4}">${v.toLocaleString('en-US')}</text>`);
-  ticks(dl, 0, 2).forEach(v => g += `<path class="${v ? 'grid' : 'axis'}" d="M0 ${DY(v)}H${w}"/><text x="${w + 9}" y="${DY(v) + 4}">${pct(v, dl > -.02 ? 1 : 0)}</text>`);
-  g += `<text class="lab" x="0" y="${dTop - 9}">Fall from the previous high</text>`;
-  timeTicks(a, b, w).forEach(([v, l]) => { const x = X(v); g += `<text x="${x}" y="${H - 5}" text-anchor="${x < 14 ? 'start' : x > w - 14 ? 'end' : 'middle'}">${l}</text>`; });
-  const xs = M.t.map(X), dp = path(xs, dd.map(DY));
-  g += `<path d="${dp}L${xs[xs.length - 1]} ${dTop}L${xs[0]} ${dTop}Z" fill="var(--ink)" opacity=".12"/><path class="ln" style="stroke-width:1.25" stroke="var(--ink2)" d="${dp}"/>`;
-  [...list].reverse().forEach(q => { const k = q.t.length - 1; g += `<path class="ln" stroke="${q.color}" d="${path(q.t.map(X), q.v.map(Y))}"/><circle class="dot" cx="${X(q.t[k])}" cy="${Y(q.v[k])}" r="4.5" fill="${q.color}"/>`; });
-  host.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${g}<rect class="br" y="0" height="${dTop + h2}" fill="var(--focus)" opacity=".16" visibility="hidden"/><path class="cross" d="M0 0V${dTop + h2}" visibility="hidden"/></svg>`;
-  const cr = $('.cross', host), br = $('.br', host); let from = null, x1 = 0;
-  crosshair(host, { n: M.t.length, xAt: i => xs[i], at: x => near(xs, x), hide: () => cr.setAttribute('visibility', 'hidden'), label: 'Simulated account over time, with falls from the previous high below',
-    show: (i, x, y) => { cr.setAttribute('visibility', 'visible'); cr.setAttribute('transform', `translate(${xs[i]} 0)`);
-      if (from !== null && Math.abs(x1 - from) > 8) { const A = inv(Math.min(from, x1)), B = inv(Math.max(from, x1)); return showTip(x, y, `<p>${date(A)} to ${date(B)}</p>` + tipRow(pct(M.v[near(M.t, B)] / M.v[near(M.t, A)] - 1, 1, true), 'change') + '<p style="margin:4px 0 0">Release to zoom in</p>'); }
-      showTip(x, y, `<p>${date(M.t[i])}</p>` + list.map(q => tipRow(fix(q.v[near(q.t, M.t[i])], 0), q.name, q.color)).join('') + tipRow(pct(dd[i]), 'from previous high')); } });
-  const lx = e => clamp(e.clientX - host.getBoundingClientRect().left, 0, w), mv = host.onpointermove, stop = () => { from = null; br.setAttribute('visibility', 'hidden'); };
-  host.onpointerdown = e => { if (e.button) return; from = x1 = lx(e); host.setPointerCapture(e.pointerId); };
-  host.onpointermove = e => { if (from !== null) { x1 = lx(e); br.setAttribute('visibility', 'visible'); br.setAttribute('x', Math.min(from, x1)); br.setAttribute('width', Math.abs(x1 - from)); } mv(e); };
-  host.onpointerup = () => { if (from === null) return; const A = inv(Math.min(from, x1)), B = inv(Math.max(from, x1)), far = Math.abs(x1 - from) > 8; stop(); if (!far) return; if (B - A > 60 * DAY) { hideTip(); setZoom([A, B]); } else toast('That range is too short to zoom into'); };
-  host.onpointercancel = stop; host.ondblclick = () => setZoom(null);
-}
-function paperChart(host, W) {
-  const q = S.st.paper, H = 70, n = q.t.length, lo = Math.min(100, ...q.v), hi = Math.max(100, ...q.v), sp = hi - lo || 1, k = S.acct / 100;
-  const X = i => 6 + i / (n - 1) * (W - 12), Y = v => 7 + (hi - v) / sp * (H - 14);
-  host.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><path class="axis" d="M0 ${Y(100)}H${W}"/><path class="ln" stroke="var(--ink)" d="${path(q.v.map((_, i) => X(i)), q.v.map(Y))}"/><circle class="dot" r="4.5" fill="var(--ink)"/></svg>`;
-  const c = $('.dot', host), put = i => { c.setAttribute('cx', X(i)); c.setAttribute('cy', Y(q.v[i])); }; put(n - 1);
-  crosshair(host, { n, xAt: X, at: x => Math.round((x - 6) / (W - 12) * (n - 1)), hide: () => put(n - 1), label: 'Simulated account value since you installed the app', show: (i, x, y) => { put(i); showTip(x, y, `<p>${date(q.t[i])}</p>` + tipRow(usd(q.v[i] * k), pct(q.v[i] / 100 - 1, 1, true) + ' since start')); } });
-}
-
-/* ---------- shared pieces ---------- */
-const signOf = x => x.side === 'LONG' ? 1 : x.side === 'SHORT' ? -1 : 0;
-function beam(x) {
-  const bar = v => { const a = Math.abs(v) * 50; return `<div class="track" aria-hidden="true">${a > .5 ? `<u class="${v > 0 ? 'r' : 'l'}" style="width:${a}%"></u>` : ''}</div>`; };
-  const pull = v => Math.abs(v) < .1 ? 'neutral' : 'leans ' + (v > 0 ? 'long' : 'short'), all = clamp(signOf(x) * x.strength, -1, 1);
-  if (!x.why.length) return empty('No model readings', 'They appear after the next refresh.');
-  return `<div class="beam"><div class="beam-ends" aria-hidden="true"><span><i style="font-style:normal">Short</i><i style="font-style:normal">Long</i></span></div>` +
-    x.why.map(w => `<div class="beam-row"><b>${esc(modelName(w.model))}</b>${bar(w.score)}<p><span class="vh">${pull(w.score)}. </span>${esc(w.text)}</p></div>`).join('') +
-    `<div class="beam-row all"><b>Together</b>${bar(all)}<span class="vh">${pull(all)}</span></div></div>`;
-}
-function agreement(x) { // who is behind the lean
-  const g = signOf(x), n = x.why.length; if (!g || n < 2) return '';
-  const w = x.why.filter(q => q.score * g >= .1), no = x.why.filter(q => q.score * g <= -.1);
-  if (no.length) return 'The models disagree.'; if (w.length === n) return n === 2 ? 'Both models agree.' : `All ${n} models agree.`;
-  return w.length === 1 ? `This rests on one model, ${esc(modelName(w[0].model))}.` : w.length ? `${w.length} of ${n} models are behind it, the rest are neutral.` : '';
-}
-const strengthWord = s => s < .34 ? 'weak' : s < .67 ? 'moderate' : 'strong';
-function sizing(x) {
-  const c = contracts(x), m = esc(x.micro || 'contract');
-  if (x.side === 'FLAT' || !c) return { ok: false, short: 'No position', word: 'No position', text: 'The models see no clear lean here, so there is nothing to size.' };
-  if (c < HALF) return { ok: false, short: 'Too small', word: 'Too small to trade', text: `The simulation holds ${cts(c)} of one ${m} contract. A whole one is about ${Math.max(2, Math.round(1 / c)).toLocaleString('en-US')} times too big for ${usd(S.acct)}.` };
-  const n = Math.round(c), r = n / c; return { ok: true, short: `${n.toLocaleString('en-US')} ${m}`, word: `${n.toLocaleString('en-US')} ${m} ${n === 1 ? 'contract' : 'contracts'}`, text: `The exact figure is ${cts(c)}. ${Math.abs(r - 1) < .08 ? 'Rounding makes little difference.' : `Rounding makes it ${pct(Math.abs(r - 1), 0)} ${r > 1 ? 'bigger' : 'smaller'} than the models’ size.`}` };
-}
-function since(x) { if (x.side === 'FLAT' || !x.since) return ''; const d = Math.max(0, Math.round((T(S.st.data_to) - T(x.since)) / DAY)); return `since ${date(x.since)}${d ? `, ${plural(d, 'day')}` : ''}`; }
-function change(x) {
-  const w = S.st.series[x.id]?.w || [], b = w[w.length - 1], a = w[w.length - 2], B = SIDE[x.side][1].toLowerCase(); if (w.length < 2) return 'Now ' + B;
-  const A = SIDE[sideOf(a)][1]; if (A.toLowerCase() !== B) return `${A} to ${B}`; if (x.side === 'FLAT') return 'Now flat';
-  return Math.abs(b - a) < .005 ? `Still ${B}, size adjusted` : `Still ${B}, size ${Math.abs(b) > Math.abs(a) ? 'up' : 'down'} from ${share(a)} to ${share(b)}`;
-}
-const keyLS = `<span class="keys"><span class="key"><i style="background:var(--long);opacity:.45"></i>Simulated long</span><span class="key"><i style="background:var(--short);opacity:.45"></i>Simulated short</span></span>`;
-const seg = (name, items, cur) => `<div class="chips" role="group" aria-label="${name}">${items.map(([v, l]) => `<button type="button" data-${name.toLowerCase()}="${esc(v)}" aria-pressed="${String(v) === String(cur)}">${esc(l)}</button>`).join('')}</div>`;
-
-/* ---------- views ---------- */
-const V = {};
-function verdictBand() {
-  const v = S.st.verdict, bad = v.status === 'failed', t = v.tests.filter(q => ok(q.end100));
-  const nums = t.length ? `<ul class="spent" aria-label="What $100 became in each test">${t.map((q, i) => `<li class="${i === t.length - 1 && i ? 'last' : ''}"><b>$100 → ${usd(q.end100)}</b>${esc(q.label)}<br>${esc(q.period)}</li>`).join('')}</ul>` : '';
-  return `<section class="verdict${bad ? '' : ' quiet'}"><div class="t"><h1>${bad ? WARN : ''}<span>${esc(v.headline || verdictWord())}</span></h1>${bad ? `<p>What follows is what the models think, tracked with pretend money. It is something to watch, not to copy.</p>` : ''}<button type="button" class="link" data-go="record" style="margin-top:8px">See the tests</button></div>${bad ? nums : ''}</section>`;
-}
-V.today = el => {
-  const s = S.st, x = s.signals.find(q => q.id === WTI), p = s.paper;
-  let h = verdictBand();
-  if (x) {
-    const z = sizing(x);
-    h += `<section class="hero"><div><div class="muted">WTI crude oil: the models’ view</div><h2 class="view">${stance(x.side)}</h2>
-      <p class="say">${x.side === 'FLAT' ? 'The models see no clear lean in crude.' : `A ${strengthWord(x.strength)} lean ${since(x)}. ${agreement(x)}${ok(x.pnl) ? ` The pretend position has ${x.pnl >= 0 ? 'made' : 'lost'} ${usd(Math.abs(x.pnl) * S.acct)} so far.` : ''}`}</p>${beam(x)}</div>
-      <div class="hero-r"><div class="price"><b>${price(x.id, x.price)}</b><span class="muted">a barrel, ${pct(x.chg, 1, true)} on the day</span><button class="link" type="button" data-open="${esc(x.id)}">More detail</button></div>
-      <div class="chart" id="c-hero"></div><div style="margin-top:6px">${keyLS}</div>
-      ${allSmall() ? '' : `<div class="hero-size"><b>${z.word}</b> <span class="muted">${x.side === 'FLAT' ? '' : `at ${usd(S.acct)}. `}${z.text}</span></div>`}</div></section>`;
-  } else h += `<section class="hero"><div><h2 class="view">Crude</h2>${empty('No crude oil reading', 'The last run did not produce one. Refresh to try again.')}</div></section>`;
-  const others = ranked().filter(q => q.id !== WTI), cl = ['All', ...new Set(others.map(q => q.cls))]; if (!cl.includes(S.cls)) S.cls = 'All';
-  const pick = others.filter(q => S.cls === 'All' || q.cls === S.cls), act = pick.filter(q => q.side !== 'FLAT'), fl = pick.filter(q => q.side === 'FLAT'), tiny = allSmall(), nz = tiny ? ' nosz' : '';
-  const row = q => { const z = sizing(q); return `<li><button type="button" class="row${nz}" data-open="${esc(q.id)}"><div><b>${esc(q.name)}</b><small class="num">${px(q.price)} <span>${pct(q.chg, 1, true)}</span></small></div><div>${stance(q.side)}</div><div>${ribbon(q.id)}</div><div class="r num">${q.side === 'FLAT' ? '–' : share(q.weight * kr())}</div>${tiny ? '' : `<div class="r${z.ok ? '' : ' muted'}">${z.short}</div>`}</button></li>`; };
-  h += `<div class="cols block"><section><div class="head"><h2>Other markets the models are watching</h2>${others.length ? seg('Class', cl.map(c => [c, clsName(c)]), S.cls) : ''}</div>`;
-  if (tiny) h += `<p class="note">Every position, crude included, is too small for a ${usd(S.acct)} account: none reaches half a contract. <button type="button" class="link" data-go="risk">See sizes</button></p>`;
-  h += others.length ? `<div class="row rowhead${nz}" aria-hidden="true"><div>Largest first</div><div>View</div><div>Past year</div><div class="r">Of account</div>${tiny ? '' : `<div class="r">For ${kusd(S.acct)}</div>`}</div><ul class="rows">${act.map(row).join('')}${S.flats ? fl.map(row).join('') : ''}</ul>${act.length ? '' : empty('No positions here', 'The models are flat in these markets.')}${fl.length ? `<button type="button" class="link more" id="flats" aria-expanded="${S.flats}">${S.flats ? 'Hide' : 'Show'} ${plural(fl.length, 'flat market')}</button>` : ''}` : empty('No other markets yet', 'Refresh to run the models.');
-  const ch = ranked().filter(q => q.changed), t = p.value ?? p.v[p.v.length - 1];
-  h += `</section><div class="asides"><section><h2>Simulated account</h2>${ok(t) && p.t.length ? `<div class="big">${usd(t / 100 * S.acct)}</div><p class="muted sm">${p.t.length > 1 ? `${pct(t / 100 - 1, 1, true)} from ${usd(S.acct)} on ${date(p.start || p.d[0])}. ${pct(p.today, 1, true)} on the last day.` : `Started ${date(p.start || p.d[0])}. The line begins with the next day of prices.`}</p>${p.t.length > 1 ? `<div class="chart" id="c-paper" style="margin-top:10px"></div>` : ''}<p class="hint">Pretend money, followed forward from the day you installed this.</p>` : empty('Not started', 'It starts with the first refresh and records every day after that.')}</section>
-    <section><h2>Changed since yesterday</h2>${ch.length ? `<ul class="chg">${ch.map(q => `<li><button type="button" data-open="${esc(q.id)}"><b>${esc(q.name)}</b><div class="muted sm">${change(q)}</div></button></li>`).join('')}</ul>` : `<p class="muted">${s.signals.length ? 'Nothing. Every view is the same as the day before.' : 'No readings to compare yet.'}</p>`}</section></div></div>`;
-  el.innerHTML = h;
-  draw($('#c-hero'), priceChart(WTI, 365, 236)); if (p.t.length > 1) draw($('#c-paper'), paperChart);
-};
-
-const METRICS = [
-  ['end100', '$100 became', 'What $100 at the start of the period turned into.', v => usd(v)],
-  ['sharpe', 'Sharpe ratio', 'Return earned for each unit of ups and downs. Below 0 lost money; above 1 is good.', v => fix(v, 2)],
-  ['ret', 'Return a year', 'Average yearly gain or loss after trading costs.', v => pct(v)],
-  ['maxdd', 'Worst fall', 'The biggest drop from a high point.', v => pct(v)],
-  ['vol', 'Normal yearly swing', 'How far a typical year moves, up or down.', v => pct(v)],
-  ['months_up', 'Months in profit', 'Share of months that ended higher than they began.', v => pct(v, 0)],
-  ['trades_won', 'Trades won', 'Share of trades that made money. Models like these lose most trades and rely on a few big winners.', v => pct(v, 0)],
-  ['trades', 'Number of trades', 'More trades make the other figures more trustworthy.', v => fix(v, 0)],
-  ['null', 'Beats random timing', 'Share of random versions of the same trades that did worse. Luck gives about 50%; 95% or more is strong evidence.', v => pct(v, 0)]];
-function zoomItems() { const s = S.st.equity.sections, t = S.st.equity.t, e = t[t.length - 1]; return [['all', 'Everything', null], ['10', '10 years', [Math.max(t[0], e - 3652 * DAY), e]], ['3', '3 years', [Math.max(t[0], e - 1096 * DAY), e]], ...s.map((q, i) => ['s' + i, q.label, [Math.max(t[0], T(q.from)), s[i + 1] ? T(s[i + 1].from) - DAY : e]])]; }
-function setZoom(z) { S.zoom = z; if (S.view === 'record') paintEquity(); }
-function paintEquity() {
-  const bar = $('#zoombar'), same = (a, b) => a === b || (a && b && a[0] === b[0] && a[1] === b[1]), z = zoomItems(), cur = z.find(q => same(q[2], S.zoom));
-  bar.innerHTML = (cur ? '' : `<span class="muted sm">${date(S.zoom[0])} to ${date(S.zoom[1])}</span>`) + seg('Range', z.map(([k, l]) => [k, l]), cur?.[0]);
-  $$('button', bar).forEach(b => b.onclick = () => { const k = b.dataset.range; setZoom(z.find(q => q[0] === k)[2]); $(`[data-range="${k}"]`, bar)?.focus(); });
-  redraw('c-eq');
-}
-V.record = el => {
-  const s = S.st, v = s.verdict, t = v.tests, has = s.equity.t.length > 1; if (has && S.zoom && S.zoom[0] >= s.equity.t[s.equity.t.length - 1]) S.zoom = null;
-  el.innerHTML = `<h1>${esc(v.headline || verdictWord())}</h1><p class="lede">${esc(v.detail)}</p>
-    <section class="block"><div class="head"><h2>Simulated growth of $100</h2>${has ? '<div id="zoombar" class="head" style="margin:0"></div>' : ''}</div><div class="chart" id="c-eq"></div>
-    ${has ? `<p class="hint">Drag across the chart to zoom, double-click to reset. Each view restarts at 100. Equal heights are equal percentage moves.</p>
-    <div class="toggles" role="group" aria-label="Lines on the chart"><span class="key" style="margin-right:4px"><i style="height:3px;background:var(--ink)"></i>${ALL}</span>${s.models.map(m => `<button type="button" data-model="${esc(m.id)}" aria-pressed="${S.on.has(m.id)}" style="--c:${m.color}"><i aria-hidden="true"></i>${esc(m.name)}</button>`).join('')}</div>
-    <p class="muted" id="mtext" style="min-height:20px"></p>
-    <details><summary>Year by year</summary><ul class="years num">${years().map(([y, r]) => `<li><span class="muted">${y}</span>${pct(r, 1, true)}</li>`).join('')}</ul></details>` : ''}</section>
-    <section class="block"><h2>How it did in each test</h2>${t.length ? `<div class="scroll"><table class="metrics"><thead><tr><th></th>${t.map(q => `<th class="n"><b>${esc(q.label)}</b>${esc(q.period)}</th>`).join('')}<th class="n"><b>Your target</b>&nbsp;</th></tr></thead><tbody>${METRICS.filter(([k]) => t.some(q => ok(q[k]))).map(([k, n, d, f]) => `<tr><th scope="row"><b>${n}</b>${d}</th>${t.map(q => `<td class="n">${ok(q[k]) ? f(q[k]) : '–'}</td>`).join('')}<td class="n muted">${TARGET[k] ? f(TARGET[k]) : ''}</td></tr>`).join('')}</tbody></table></div><p class="hint">The models never saw the ${esc(String(t[t.length - 1].label).toLowerCase())} period while they were being built, so that column counts the most.</p>` : empty('No test results yet', 'They appear after the models have run.')}</section>
-    <section class="block" id="trades"></section>`;
-  draw($('#c-eq'), equityChart); if (has) paintEquity(); mtext(); paintTrades();
-  $$('[data-model]', el).forEach(b => { b.onclick = () => { const k = b.dataset.model; S.on.has(k) ? S.on.delete(k) : S.on.add(k); b.setAttribute('aria-pressed', S.on.has(k)); mtext(k); redraw('c-eq'); }; b.onpointerenter = b.onfocus = () => mtext(b.dataset.model); });
-};
-function mtext(k) { const e = $('#mtext'), m = S.st.models.find(q => q.id === k); if (e) e.textContent = m ? `${m.name}: ${m.text}${ok(m.sharpe) ? ` On its own, Sharpe ${fix(m.sharpe, 2)} over the whole history.` : ''}` : S.st.models.length ? 'Turn a model on to compare it with the combined account.' : ''; }
-function years() { const q = S.st.equity, o = new Map(); q.d.forEach((d, i) => o.set(String(d).slice(0, 4), q.v[i])); let p = q.v[0]; return [...o].map(([y, v]) => { const r = v / p - 1; p = v; return [esc(y), r]; }).reverse(); }
-const held = t => Math.max(0, Math.round((T(t.out || S.st.data_to) - T(t.in)) / DAY));
-const TC = [['name', 'Market'], ['side', 'Side'], ['in', 'Opened'], ['out', 'Closed'], ['entry', 'In at', 1], ['exit', 'Out at', 1], ['days', 'Days', 1], ['pnl', 'Result', 1]];
-function paintTrades() {
-  const box = $('#trades'), all = S.st.trades; if (!box) return;
-  if (!all.length) { box.innerHTML = '<h2>Trade history</h2>' + empty('No trades yet', 'Simulated trades are listed here once the models have run.'); return; }
-  const list = all.filter(t => S.tf === 'wti' ? t.id === WTI : S.tf === 'open' ? !t.out : true).map(t => ({ ...t, days: held(t) })), [k, d] = S.sort, val = t => k === 'in' || k === 'out' ? (t[k] ? T(t[k]) : Infinity) : t[k] ?? -Infinity;
-  list.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * d; });
-  const done = list.filter(t => t.out && ok(t.pnl)), win = done.filter(t => t.pnl > 0), lose = done.filter(t => t.pnl <= 0), avg = a => a.reduce((s, t) => s + t.pnl, 0) / a.length;
-  box.innerHTML = `<div class="head"><h2>Recent simulated trades</h2>${seg('Show', [['all', 'All'], ['wti', 'Crude only'], ['open', 'Still open']], S.tf)}</div>
-    <p class="muted">${done.length ? `${plural(done.length, 'closed trade')} listed, ${pct(win.length / done.length, 0)} made money.${win.length && lose.length ? ` The average winner made ${pct(avg(win), 2)} of the account, the average loser cost ${pct(-avg(lose), 2)}.` : ''}` : plural(list.length, 'open trade') + '.'}</p>
-    ${list.length ? `<div class="scroll"><table class="trades"><thead><tr>${TC.map(([c, l, n]) => `<th class="${n ? 'n' : ''}" aria-sort="${k === c ? (d > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" data-sort="${c}">${l}${k === c ? (d > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead><tbody>${list.slice(0, S.show).map(t => `<tr><td><button type="button" class="link" data-open="${esc(t.id)}">${esc(t.name)}</button></td><td>${stance(t.side)}</td><td class="num">${date(t.in)}</td><td class="num">${t.out ? date(t.out) : 'Still open'}</td><td class="n">${px(t.entry)}</td><td class="n">${px(t.exit)}</td><td class="n">${t.days}</td><td class="n">${pct(t.pnl, 2, true)}</td></tr>`).join('')}</tbody></table></div>${list.length > S.show ? `<button type="button" class="link more" id="moretr">Show ${Math.min(50, list.length - S.show)} more of ${list.length - S.show}</button>` : ''}<p class="hint">Result is the share of the whole account made or lost. For open trades, “Out at” is the latest price.</p>` : empty('None here', 'No trades match this choice.')}`;
-  $$('[data-show]', box).forEach(b => b.onclick = () => { S.tf = b.dataset.show; S.show = 25; paintTrades(); $(`[data-show="${S.tf}"]`, box)?.focus(); });
-  $$('[data-sort]', box).forEach(b => b.onclick = () => { const c = b.dataset.sort; S.sort = [c, k === c ? -d : c === 'name' || c === 'side' ? 1 : -1]; paintTrades(); $(`[data-sort="${c}"]`, box)?.focus(); });
-  const m = $('#moretr'); if (m) m.onclick = () => { S.show += 50; paintTrades(); };
-}
-
-/* risk */
-const STEPS = (() => { const o = []; [[2e3, 2e4, 500], [2e4, 5e4, 1e3], [5e4, 1e5, 2500], [1e5, 2.5e5, 1e4], [2.5e5, 1e6, 25e3]].forEach(([a, b, s]) => { for (let v = a; v < b; v += s) o.push(v); }); return [...o, 1e6]; })();
-const RISKS = [[.5, 'Low'], [1, 'Normal'], [1.5, 'High']];
-const riskWord = () => RISKS.find(q => q[0] === S.risk)?.[1] || S.risk + '×';
-let steps = STEPS;
-const lane = c => clamp((Math.log10(Math.max(c, 1e-9)) + 3) / 4.6 * 100, 1, 99); // 0.001 to 40 contracts, log scale
-V.risk = el => {
-  steps = [...new Set([...STEPS, S.acct])].sort((a, b) => a - b);
-  const ri = RISKS.reduce((b, q, i) => Math.abs(q[0] - S.risk) < Math.abs(RISKS[b][0] - S.risk) ? i : b, 0), list = ranked().filter(q => q.side !== 'FLAT');
-  el.innerHTML = `<h1>What the simulation would mean in dollars</h1><p class="lede">Move the sliders. Every figure here, and the sizes in the rest of the app, follow.${S.st.verdict.status === 'failed' ? ' The models failed their final test, so use this to understand the risk, not to choose a trade.' : ''}</p>
-    <div class="controls"><div class="control"><label for="acct">Account size <output for="acct" id="acct-o"></output></label><input id="acct" type="range" min="0" max="${steps.length - 1}" step="1" value="${steps.indexOf(S.acct)}"><div class="ticks" aria-hidden="true"><span>${kusd(steps[0])}</span><span>${kusd(steps[steps.length - 1])}</span></div></div>
-    <div class="control"><label for="risk">Risk level <output for="risk" id="risk-o"></output></label><input id="risk" type="range" min="0" max="2" step="1" value="${ri}"><div class="ticks" id="risk-t" aria-hidden="true">${RISKS.map(q => `<span>${q[1]}</span>`).join('')}</div></div></div>
-    <div class="facts" id="facts"></div>
-    <div class="two block"><section><h2 style="margin-bottom:8px">If something big happens</h2><div id="stress"></div></section><section><h2 style="margin-bottom:8px">Where the positions are</h2><div id="byc"></div></section></div>
-    <section class="block"><h2 id="fit-h"></h2><p class="muted" style="margin:4px 0 14px">Futures come in whole contracts. A market left of the dashed line needs less than half of one, so it is too small to trade.</p><div id="fit"></div></section>`;
-  $('#fit').innerHTML = list.length ? `<div class="fithead" style="--half:${lane(HALF)}%" aria-hidden="true"><i></i><div><span>Half a contract</span></div><i class="r" style="font-style:normal;text-align:right">Contracts</i></div><ul class="fit" style="--half:${lane(HALF)}%">${list.map(q => `<li data-fit="${esc(q.id)}"><button type="button" data-open="${esc(q.id)}"><span>${esc(q.name)}</span><span class="lane" aria-hidden="true"><i></i></span><span class="v num"></span></button></li>`).join('')}</ul>` : empty('No positions', 'The models are flat, so there is nothing to size.');
-  $('#acct').oninput = e => { S.acct = steps[+e.target.value]; riskNums(); save(); }; $('#risk').oninput = e => { S.risk = RISKS[+e.target.value][0]; riskNums(); save(); };
-  riskNums();
-};
-function dv(items, label) { // bars either side of zero
-  const lo = Math.min(0, ...items.map(q => q[1])), hi = Math.max(0, ...items.map(q => q[1])), sp = hi - lo || 1, z = -lo / sp * 100;
-  return `<ul class="bars">${items.map(([n, v, c]) => { const w = Math.abs(v) / sp * 100; return `<li><span>${esc(n)}</span><div class="dv" style="--z:${z}%" aria-hidden="true"><u style="width:${w}%;left:${v < 0 ? z - w : z}%;border-radius:${v < 0 ? '4px 0 0 4px' : '0 4px 4px 0'};background:${c || 'var(--ink2)'}"></u></div><b class="n">${label(v)}</b></li>`; }).join('')}</ul>`;
-}
-function riskNums() {
-  const r = S.st.risk, k = S.acct * kr(), A = $('#acct'), R = $('#risk'); if (!A) return;
-  $('#acct-o').textContent = usd(S.acct); A.setAttribute('aria-valuetext', usd(S.acct)); A.style.setProperty('--f', A.value / A.max * 100 + '%');
-  $('#risk-o').textContent = riskWord(); R.setAttribute('aria-valuetext', riskWord()); R.style.setProperty('--f', R.value / 2 * 100 + '%'); $$('#risk-t span').forEach((q, i) => q.className = i === +R.value ? 'on' : '');
-  const f = (v, t, d) => `<div><div class="big">${v}</div><h3 style="font-size:13px;font-weight:600;margin-top:4px">${t}</h3><p>${d}</p></div>`, $k = (v, m = 1) => ok(v) ? usd(v * m * k) : '–';
-  $('#facts').innerHTML = f($k(r.vol, 1 / Math.sqrt(252)), 'Normal day, up or down', 'About two days in three move less than this.') + f($k(ok(r.worst_day) ? -Math.abs(r.worst_day) : null), 'Worst day so far', 'The worst single day in the simulation. A worse one can happen.') + f($k(r.vol), 'Normal year, up or down', 'About one year in three moves more than this.') + f($k(r.gross), 'Total positions', ok(r.gross) ? `${fix(r.gross * kr(), 1)} times the account. Futures let you hold more than you have, which adds risk.` : '');
-  const list = active(), n = list.filter(q => contracts(q) >= HALF).length; $('#fit-h').textContent = !list.length ? 'Position sizes' : n ? `${n} of ${list.length} positions ${n === 1 ? 'is' : 'are'} big enough for a whole contract` : `Every position is too small for ${usd(S.acct)}`;
-  const rows = $$('[data-fit]'); list.forEach(q => { const li = rows.find(e => e.dataset.fit === q.id), c = contracts(q), good = c >= HALF; if (!li) return; li.className = good ? 'ok' : ''; $('.lane i', li).style.left = lane(c) + '%'; const o = $('.v', li); o.textContent = good ? `${Math.round(c).toLocaleString('en-US')} ${q.micro || ''}` : `${cts(c)} ${q.micro || ''}`; o.className = 'v r num' + (good ? '' : ' muted'); });
-  $('#stress').innerHTML = r.stress.some(q => ok(q.pnl)) ? dv(r.stress.filter(q => ok(q.pnl)).map(q => [q.name, q.pnl * k]), v => usd(v, true)) + '<p class="hint">Estimated gain or loss on today’s simulated positions, before anyone could react.</p>' : empty('No scenarios', 'They appear after the next refresh.');
-  const by = Object.entries(r.by_class).map(([c, v]) => [clsName(c), (num(v) || 0) * k, v > 0 ? 'var(--long)' : 'var(--short)']).filter(q => Math.abs(q[1]) >= 1).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
-  $('#byc').innerHTML = by.length ? dv(by, v => usd(v)) + `<p class="hint">Longs minus shorts in each group. Right of the line is net long, left is net short.</p>` : empty('No positions', 'The models are flat.');
-}
-let sv; function save() { clearTimeout(sv); nav(); const id = S.saving = Date.now() + Math.random(); sv = setTimeout(async () => {
-  try { const st = await api.set_settings({ account: S.acct, risk: S.risk }); if (id === S.saving) { S.saving = 0; accept(st, true); } }
-  catch (e) { if (id === S.saving) S.saving = 0; toast('Could not save these settings. They apply until you close the app.'); } }, 400); }
-
-/* ships */
-V.ships = el => {
-  const q = [...S.st.ships].sort((a, b) => !!b.alert - !!a.alert || Math.abs(b.vs_normal || 0) - Math.abs(a.vs_normal || 0));
-  const say = x => { const v = x.vs_normal; if (!ok(v)) return 'No normal level to compare with.'; const n = v > -1 && ok(x.per_day) ? x.per_day / (1 + v) : null; return (v <= -.9 ? 'Almost no tankers are passing' : v < -.3 ? 'Far fewer tankers than normal' : v < -.1 ? 'Fewer tankers than normal' : v <= .1 ? 'About normal' : v < .3 ? 'More tankers than normal' : 'Far more tankers than normal') + (n ? `. Normal is about ${n < 10 ? n.toFixed(1) : Math.round(n)} a day` : '') + '.'; };
-  el.innerHTML = `<h1>Tankers through the main sea routes</h1><p class="lede">Background only. The models do not use this. In our tests, trading on tanker counts did not beat chance, but a blocked route is still worth knowing about.</p>` + (q.length ? `<div class="mhead" aria-hidden="true"><i></i><div><span>Normal</span></div><i></i></div><ul class="ships">${q.map(x => `<li><div><h2>${esc(x.name)}</h2>${x.alert ? `<span class="alert">${WARN}Alert</span>` : ''}</div><div><div class="meter" role="img" aria-label="${ok(x.vs_normal) ? pct(1 + x.vs_normal, 0) + ' of normal' : 'Unknown'}"><u style="width:${ok(x.vs_normal) ? clamp((1 + x.vs_normal) / 1.5 * 100, .4, 100) : 0}%"></u></div><p class="muted sm" style="margin-top:7px">${say(x)}</p></div><div><b style="font-size:17px;font-weight:650">${ok(x.per_day) ? (x.per_day < 10 ? x.per_day.toFixed(1) : Math.round(x.per_day)) : '–'} a day</b><div class="muted sm">${ok(x.vs_normal) ? pct(x.vs_normal, 0, true) + ' against normal<br>' : ''}Counted to ${date(x.data_to)}</div></div></li>`).join('')}</ul><p class="hint" style="margin-top:14px">Counts come from ships’ own tracking signals, which can be switched off or jammed, and arrive several days late. <button type="button" class="link" id="src">Open the source, IMF PortWatch</button></p>` : empty('No tanker data', 'The source did not answer last time. Refresh to try again. The models are not affected.'));
-  const b = $('#src'); if (b) b.onclick = () => Promise.resolve(api.open_url('https://portwatch.imf.org/')).catch(() => toast('Could not open the page'));
-};
-
-/* ---------- market detail ---------- */
-const drawer = $('#drawer'), scrim = $('#scrim'); let back = null;
-const order = () => ranked().map(q => q.id);
-function openMarket(id, from) { if (!S.st.signals.some(q => q.id === id)) { toast('No current reading for this market'); return; } if (!S.open) back = from || document.activeElement; S.open = id; hideTip(); drawer.hidden = scrim.hidden = false; $('#app').inert = true; paintDrawer(); drawer.scrollTop = 0; drawer.focus(); }
-function closeMarket() { if (!S.open) return; const id = S.open; S.open = null; drawer.hidden = scrim.hidden = true; drawer.innerHTML = ''; $('#app').inert = false; hideTip(); const b = $$('#view .row[data-open]').find(b => b.dataset.open === id) || (back && back.isConnected ? back : $('#view')); b.focus(); }
-function step(d, sel) { const o = order(), i = o.indexOf(S.open) + d; if (i < 0 || i >= o.length) return; S.open = o[i]; hideTip(); paintDrawer(); drawer.scrollTop = 0; const b = sel && $(sel, drawer); b && !b.disabled ? b.focus() : drawer.focus(); }
-function paintDrawer() {
-  const x = S.st.signals.find(q => q.id === S.open); if (!x) return closeMarket();
-  const o = order(), i = o.indexOf(x.id), z = sizing(x), c = contracts(x), q = S.st.series[x.id], tr = S.st.trades.filter(t => t.id === x.id).sort((a, b) => T(b.in) - T(a.in)).slice(0, 6), I = d => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}"/></svg>`;
-  const kv = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`, mo = []; if (q) q.d.forEach((d, j) => { const m = String(d).slice(0, 7), l = mo[mo.length - 1]; if (l && l[0] === m) l[1] = j; else mo.push([m, j]); });
-  const off = ' disabled style="opacity:.35"';
-  drawer.innerHTML = `<div class="d-bar"><span>${esc(clsName(x.cls))}, ${i + 1} of ${o.length}. Arrow keys switch market, Esc closes.</span><button class="ic" id="d-prev" type="button" aria-label="Previous market"${i ? '' : off}>${I('M3 10l5-5 5 5')}</button><button class="ic" id="d-next" type="button" aria-label="Next market"${i < o.length - 1 ? '' : off}>${I('M3 6l5 5 5-5')}</button><button class="ic" id="d-x" type="button" aria-label="Close">${I('M4 4l8 8M12 4l-8 8')}</button></div>
-    <div class="d-top"><div><h1 id="d-title">${esc(x.name)}</h1>${stance(x.side)} <span class="muted">${x.side === 'FLAT' ? 'no position' : `${strengthWord(x.strength)} lean, ${since(x) || 'new'}`}</span></div><div class="r"><div class="big">${price(x.id, x.price)}</div><span class="muted">${pct(x.chg, 1, true)} on the day</span></div></div>
-    <div class="head"><h2>Price, and what the models held</h2>${seg('Span', [[91, '3 months'], [182, '6 months'], [365, '1 year'], [800, '2 years']], S.span)}</div>
-    <div class="chart" id="c-price"></div><div style="margin-top:8px">${keyLS}</div>
-    ${mo.length ? `<details><summary>Month-end prices as a table</summary><div class="scroll"><table><thead><tr><th>Date</th><th class="n">Price</th><th>Models</th><th class="n">Of account</th></tr></thead><tbody>${mo.reverse().map(([, j]) => `<tr><td>${date(q.d[j])}</td><td class="n">${px(q.p[j])}</td><td>${stance(sideOf(q.w[j]))}</td><td class="n">${q.w[j] ? share(q.w[j]) : '–'}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
-    <div class="two block"><section><h2 style="margin-bottom:10px">Why the models lean this way</h2>${beam(x)}${agreement(x) ? `<p style="margin-top:10px">${agreement(x)}</p>` : ''}</section>
-    <section><h2 style="margin-bottom:10px">Size for ${usd(S.acct)}</h2><div class="sizeword">${z.word}</div><p>${z.text}</p><dl class="kv">${x.side === 'FLAT' ? '' : kv('Simulated position', usd(Math.abs(x.weight) * S.acct * kr())) + kv('Share of account', share(x.weight * kr()))}${kv(`One ${esc(x.micro || '')} contract`, usd(x.contract_usd))}${c > 0 && c < HALF ? kv('Account where it reaches one', kusd(Math.ceil(S.acct * HALF / c / 1000) * 1000)) : ''}${x.side === 'FLAT' || !ok(x.pnl) ? '' : kv('Simulated result so far', usd(x.pnl * S.acct, true))}</dl><button type="button" class="link more" data-go="risk">Change account size or risk</button></section></div>
-    <section class="block"><h2>Recent simulated trades here</h2>${tr.length ? `<div class="scroll"><table class="trades"><thead><tr><th>Side</th><th>Opened</th><th>Closed</th><th class="n">In at</th><th class="n">Out at</th><th class="n">Result</th></tr></thead><tbody>${tr.map(t => `<tr><td>${stance(t.side)}</td><td>${date(t.in)}</td><td>${t.out ? date(t.out) : 'Still open'}</td><td class="n">${px(t.entry)}</td><td class="n">${px(t.exit)}</td><td class="n">${pct(t.pnl, 2, true)}</td></tr>`).join('')}</tbody></table></div><p class="hint">Result is the share of the whole account made or lost.${S.st.verdict.status === 'failed' ? ' The models failed their final test. Watch, don’t copy.' : ''}</p>` : empty('No trades listed', 'The models have not traded this market recently.')}</section>`;
-  $('#d-x').onclick = closeMarket; $('#d-prev').onclick = () => step(-1, '#d-prev'); $('#d-next').onclick = () => step(1, '#d-next');
-  charts = charts.filter(k => k.host.isConnected); draw($('#c-price'), (h, w) => priceChart(x.id, S.span, 300, true)(h, w));
-  $$('[data-span]', drawer).forEach(b => b.onclick = () => { S.span = +b.dataset.span; $$('[data-span]', drawer).forEach(k => k.setAttribute('aria-pressed', k === b)); redraw('c-price'); });
-}
-scrim.onclick = closeMarket;
-
-/* ---------- frame ---------- */
-const TABS = [['today', 'Today'], ['record', 'Track record'], ['risk', 'Risk'], ['ships', 'Ships']];
-function nav() {
-  const s = S.st, ready = hasData(s), x = ready && s.signals.find(q => q.id === WTI), al = s ? s.ships.filter(q => q.alert).length : 0;
-  const sub = ready ? { today: x ? `Crude view: ${SIDE[x.side][1].toLowerCase()}` : 'No crude reading', record: verdictWord(), risk: `${kusd(S.acct)}, ${riskWord().toLowerCase()} risk`, ships: al ? plural(al, 'alert') : 'No alerts' } : {};
-  const f = document.activeElement?.dataset?.tab;
-  $('#nav').innerHTML = TABS.map(([k, l], i) => `<button type="button" data-tab="${k}" ${ready ? '' : 'disabled'} ${S.view === k ? 'aria-current="page"' : ''} title="Press ${i + 1}"><b>${l}</b><span>${esc(sub[k] || '\u00a0')}</span></button>`).join('');
-  if (f) $(`[data-tab="${f}"]`)?.focus();
-  $('#asof').textContent = s && s.data_to ? `Prices to ${date(s.data_to)}` : '';
-}
-function notices() {
-  const s = S.st, o = []; if (S.sample && s) o.push(['', 'Sample data. Every figure here is made up to show how the app looks.']);
-  const e = S.callError || s?.error;
-  if (e && e !== S.dismissed && hasData(s)) o.push([WARN, `The refresh did not finish: ${esc(e)} You are looking at the last good results.`, 'x']);
-  if (s?.stale) o.push([WARN, `Prices stop at ${date(s.data_to)}. The models’ view may be out of date.`, 'r']);
-  $('#notices').innerHTML = o.map(([i, t, a]) => `<div class="notice">${i}<p>${t}</p>${a ? `<button type="button" class="link" data-refresh ${S.busy ? 'disabled' : ''}>${a === 'r' ? 'Refresh now' : 'Try again'}</button>` : ''}${a === 'x' ? '<button type="button" class="link" id="dismiss">Dismiss</button>' : ''}</div>`).join('');
-  const d = $('#dismiss'); if (d) d.onclick = () => { S.dismissed = e; notices(); };
+// ---------- frame
+function frame() {
+  const st = S.st, T = [['markets', 'Markets'], ['trust', 'Can I trust it?'], ['money', 'My money'], ['ships', 'Ships']], n = st ? st.ships.filter(x => x.alert).length : 0;
+  $('#top').innerHTML = `<div class="brand">WTI Desk</div><nav class="tabs">${T.map(([k, l]) => `<button class="tab" data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${l}${k === 'ships' && n ? `<span class="badge" aria-label="${n} alerts">${n}</span>` : ''}</button>`).join('')}</nav><div class="sp"></div>
+  ${st ? `<span class="sm mut opt">Prices to ${esc(day(st.data_to))}</span>` : ''}<button class="btn" data-act="refresh" ${S.busy || !st ? 'disabled' : ''}>${S.busy ? 'Updating…' : 'Update'}</button><button class="btn" data-act="tour" ${st ? '' : 'disabled'} aria-label="Show the tour">?</button>`;
+  const x = $('#strip'); x.className = st?.error ? 'err' : ''; x.innerHTML = !st ? '' : st.error ? `${esc(st.error)} ${st.data_to ? 'Showing the last prices.' : ''} <button data-act="refresh">Try again</button>` : st.stale ? `These prices are old (${esc(day(st.data_to))}). <button data-act="refresh">Update now</button>` : st.verdict.status === 'confirmed' ? '' : `Practice only. These models ${st.verdict.status === 'failed' ? 'lost money' : 'aren’t proven'} on prices they had never seen. <button data-tab="trust">See the test</button>`;
 }
 function render() {
-  nav(); notices(); charts = charts.filter(c => drawer.contains(c.host));
-  const el = $('#view'), s = S.st;
-  if (!hasData(s)) {
-    const err = S.fatal || S.callError || s?.error, wait = S.loading || S.busy;
-    el.innerHTML = `<div class="center">${wait ? `<h1>${S.busy ? 'Running the models' : 'Opening your desk'}</h1><p>Loading prices for each market and working out what the models think. This usually takes 10 to 20 seconds.</p><div class="loadbar" role="progressbar" aria-label="Loading"></div><p class="num sm" id="secs">&nbsp;</p>` : err ? `<h1>The models could not run</h1><p>${esc(err)}</p><p>Check your internet connection, then try again.</p><button type="button" class="btn" data-refresh>Try again</button>` : '<h1>No results yet</h1><p>The models need prices before they can take a view.</p><button type="button" class="btn" data-refresh>Get prices and run the models</button>'}</div>`; return;
-  }
-  V[S.view](el);
+  stop(); frame(); const v = $('#view');
+  if (!S.st) { v.innerHTML = S.fatal ? `<div class="load"><h2>The app couldn’t start</h2><p class="mut">${esc(S.fatal)}</p><button class="btn pri" data-act="boot">Try again</button></div>` : `<div class="load"><div class="spin"></div><h2>Getting today’s prices</h2><p class="mut">Then the models run. About 15 seconds.</p></div>`; return; }
+  if (S.tab === 'markets' && !S.st.signals.length) { v.innerHTML = `<div class="load"><h2>No prices yet</h2><p class="mut">Check your internet connection, then update.</p><button class="btn pri" data-act="refresh">Update</button></div>`; return; }
+  ({ markets, trust, money, ships })[S.tab](v); if (S.tab !== 'markets') v.scrollTop = 0;
 }
-function go(v) { if (S.open) closeMarket(); S.view = v; $('#main').scrollTop = 0; hideTip(); render(); if (!document.activeElement?.dataset?.tab) $('#view').focus({ preventScroll: true }); }
-function accept(raw, quiet) {
-  const n = tidy(raw);
-  if (n.error && !hasData(n) && hasData(S.st)) { S.callError = n.error; notices(); return false; } // keep the last good results on screen
-  S.st = n; S.callError = S.fatal = null;
-  if (!S.saving) { S.acct = n.settings.account; S.risk = n.settings.risk; } // sliders moved while this was loading: keep them
-  if (quiet && S.view === 'risk') { nav(); notices(); riskNums(); return true; }
-  const y = $('#main').scrollTop; render(); $('#main').scrollTop = y; if (S.open) { const dy = drawer.scrollTop; paintDrawer(); drawer.scrollTop = dy; }
-  return !n.error;
-}
-let clock;
-function working(on, word) { // one progress indicator for both opening and refreshing
-  const b = $('#refresh'), full = () => !hasData(S.st); clearInterval(clock); b.classList.toggle('busy', on); b.disabled = on; $('#progress').hidden = !on || full();
-  if (!on) { $('#refresh-label').textContent = 'Refresh'; return; }
-  S.t0 = Date.now(); const tick = () => { const n = Math.round((Date.now() - S.t0) / 1000); $('#refresh-label').textContent = `${word}, ${n} s`; const e = $('#secs'); if (e) e.textContent = n > 40 ? `${n} seconds. Slower than usual, still working.` : plural(n, 'second'); }; tick(); clock = setInterval(tick, 1000);
-}
-async function refresh() {
-  if (S.busy || S.loading) return; if (!api) return boot();
-  S.busy = true; S.callError = S.dismissed = null; working(true, 'Refreshing'); if (hasData(S.st)) notices(); else render();
-  let good = false;
-  try { const r = await api.refresh(); if (!r || typeof r !== 'object') throw new Error('No results came back.'); S.busy = false; good = accept(r); }
-  catch (e) { S.busy = false; S.callError = String(e?.message || e || 'Unknown problem.'); if (hasData(S.st)) notices(); else render(); }
-  working(false); if (good && hasData(S.st)) toast(`Up to date. Prices to ${date(S.st.data_to)}`);
-}
-let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 3200); }
 
-/* ---------- input ---------- */
+// ---------- markets
+function markets(v) {
+  if (!sig(S.sel)) S.sel = S.st.signals[0].id;
+  v.innerHTML = `<div class="mk"><section class="card list" aria-label="Markets"><input class="find" id="q" type="search" placeholder="Find a market" aria-label="Find a market" value="${esc(S.q)}"><div class="chips">${[['all', 'All'], ['LONG', '▲ Up'], ['SHORT', '▼ Down'], ['new', 'Changed']].map(([k, l]) => `<button class="chip" data-f="${k}" aria-pressed="${S.f === k}">${l}</button>`).join('')}</div><div class="rows" id="rows"></div></section>
+  <section class="card mid" id="mid"></section><aside class="right" id="right"></aside></div>`; rows(); market();
+}
+const shown = () => { const q = S.q.trim().toLowerCase(), o = Object.keys(CLS); return S.st.signals.filter(s => (!q || (s.name + ' ' + s.id + ' ' + s.micro + ' ' + CLS[s.cls]).toLowerCase().includes(q)) && (S.f === 'all' || s.side === S.f || (S.f === 'new' && s.changed))).sort((a, b) => o.indexOf(a.cls) - o.indexOf(b.cls)); };
+function rows() {
+  let g = ''; const l = shown(); $('#rows').innerHTML = l.map(s => { const [w, c, i] = SIDE[s.side], t = s.cls === g ? '' : `<h3 class="grp">${CLS[g = s.cls] || esc(s.cls)}</h3>`; return t + `<button class="row" data-m="${esc(s.id)}" ${s.id === S.sel ? 'aria-current="true"' : ''}><b>${esc(s.name)}</b><span class="${c} sm" aria-label="${w}">${i}</span><span class="sm mut num">${price(s.price)}</span><span class="sm num mut">${pct(s.chg, 1, 1)}</span></button>`; }).join('') || `<p class="mut sm" style="padding:14px 10px">${S.f === 'new' && !S.q ? 'No view changed since yesterday.' : 'Nothing matches.'}</p>`;
+}
+function pick(id) { stop(); S.sel = id; S.cur = null; $$('.row').forEach(r => r.toggleAttribute('aria-current', r.dataset.m === id)); $(`.row[data-m="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }); market(); $('#say').textContent = sig(id).name + ', models say ' + SIDE[sig(id).side][0]; }
+function data() {
+  const s = S.st.series[S.sel] || { d: [], p: [], w: [] }, n = Math.min(S.range, s.d.length), a = s.d.length - n; let c = s.c; if (!c) { let q = 0; c = s.p.map((p, i) => q += i > 1 && p && s.p[i - 1] ? s.w[i - 2] * (p / s.p[i - 1] - 1) : 0); }
+  return { d: s.d.slice(a), p: s.p.slice(a), w: s.w.slice(a), c: c.slice(a).map(x => (x - (c[a] || 0))) };
+}
+const stance = w => w >= .002 ? 'LONG' : w <= -.002 ? 'SHORT' : 'FLAT';
+function market() {
+  const s = sig(S.sel), [w, c, i] = SIDE[s.side], small = Math.abs(s.contracts) < .5, need = s.contracts ? acct() / Math.abs(s.contracts) : 0;
+  $('#mid').innerHTML = `<div class="head"><div><h1>${esc(s.name)}</h1><span class="px num">${price(s.price)}</span> <span class="mut num">${pct(s.chg, 1, 1)} on the day</span></div><div class="sp"></div><div class="seg" role="group" aria-label="Time range">${[[21, '1M'], [63, '3M'], [125, '6M'], [250, '1Y'], [520, '2Y']].map(([k, l]) => `<button data-r="${k}" aria-pressed="${S.range === k}">${l}</button>`).join('')}</div></div>
+   <div class="plot" id="plot"></div><div class="play"><button class="btn" data-act="play" id="pb">▶ Replay</button><input type="range" id="scrub" min="0" aria-label="Go back in time"></div><div class="read num" id="read"></div>`;
+  $('#right').innerHTML = `<section class="card" id="think"><h3>The models think it’s going</h3><div class="stance ${c}">${i} ${w}</div><p class="mut sm">${s.side === 'FLAT' ? 'No position in the pretend account.' : `${h(s.side === 'LONG' ? 'Long' : 'Short', s.side === 'LONG' ? 'long' : 'short')} in the pretend account since ${day(s.since)}. ${Math.abs(s.pnl * acct()) < .5 ? 'About even' : usd(s.pnl * acct(), 1)} so far.`}</p>${s.why.map(y => { const m = S.st.models.find(m => m.id === y.model), z = clamp(y.score, -1, 1), k = z > .1 ? 'L' : z < -.1 ? 'S' : 'F'; return `<div class="why"><div class="t"><span class="help" data-t="${esc(m?.text)}">${esc(m?.name || y.model)}</span><span class="${k}">${k === 'L' ? 'Up' : k === 'S' ? 'Down' : 'Neutral'}</span></div><div class="bar"><i style="left:${z < 0 ? 50 + z * 50 : 50}%;width:${Math.abs(z) * 50}%;background:var(--${z < 0 ? 'short' : 'long'})"></i></div><p class="sm mut">${esc(y.text)}</p></div>`; }).join('')}</section>
+   <section class="card"><h3>For your ${usd(acct())} account</h3>${s.side === 'FLAT' ? '<p>Nothing to hold.</p>' : `<div style="font-size:18px;font-weight:700;margin:2px 0">${small ? 'Too small to copy' : `${Math.max(1, Math.round(Math.abs(s.contracts)))} × ${esc(s.micro)}`}</div><p class="sm mut">${small ? `The model wants ${Math.abs(s.contracts).toFixed(2)} of a ${h('contract', 'contract')}. One full contract needs about ${usd(need)}.` : `One ${h('contract', 'contract')} is worth ${usd(s.contract_usd)}.`}</p>`}<button class="btn" data-tab="money" style="margin-top:10px">Change account size</button></section>`;
+  draw();
+}
+let G = null;
+function draw() {
+  const D = data(), host = $('#plot'), n = D.d.length; if (!host) return; if (n < 2) { host.innerHTML = '<p class="mut">No price history yet.</p>'; return; }
+  const W = host.clientWidth, H = host.clientHeight, R = 58, B = 22, P = D.p.filter(x => x != null); let lo = Math.min(...P), hi = Math.max(...P); const m = (hi - lo || 1) * .06; lo -= m; hi += m;
+  const X = i => i / (n - 1) * (W - R), Y = p => 4 + (hi - p) / (hi - lo) * (H - B - 4), step = (() => { const r = (hi - lo) / 4, e = 10 ** Math.floor(Math.log10(r)); return [1, 2, 2.5, 5, 10].map(k => k * e).find(k => k >= r); })();
+  let g = '', bands = ''; for (let i = 0; i < n;) { const k = stance(D.w[i]); let j = i; while (j + 1 < n && stance(D.w[j + 1]) === k) j++; if (k !== 'FLAT') bands += `<rect x="${X(i)}" y="0" width="${Math.max(1, X(Math.min(j + 1, n - 1)) - X(i))}" height="${H - B}" fill="var(--${k === 'LONG' ? 'long' : 'short'}bg)"/>`; i = j + 1; }
+  for (let y = Math.ceil(lo / step) * step; y < hi; y += step) g += `<path class="grid" d="M0 ${Y(y)}H${W - R}"/><text class="ax" x="${W - R + 8}" y="${Y(y) + 4}">${price(y)}</text>`;
+  const k = Math.max(2, Math.min(6, Math.floor(W / 120))); for (let q = 0; q < k; q++) { const i = Math.round((q + .5) / k * (n - 1)); g += `<text class="ax" text-anchor="middle" x="${X(i)}" y="${H - 5}">${new Date(D.d[i] + 'T12:00').toLocaleDateString('en-GB', n < 130 ? { day: 'numeric', month: 'short' } : { month: 'short', year: '2-digit' })}</text>`; }
+  let pa = '', pen = 0; D.p.forEach((p, i) => { if (p == null) { pen = 0; return; } pa += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(p).toFixed(1); pen = 1; });
+  host.innerHTML = `<svg role="img" aria-label="Price of ${esc(sig(S.sel).name)} with the models’ view shaded"><defs><clipPath id="cl"><rect id="clr" x="0" y="0" height="${H}" width="${W}"/></clipPath></defs><g clip-path="url(#cl)">${bands}</g>${g}<path class="ln" d="${pa}" opacity=".18"/><path class="ln" d="${pa}" clip-path="url(#cl)"/><path id="cx" class="grid" style="stroke:var(--mut)"/><circle id="dot" r="5" fill="var(--ink)" stroke="var(--card)" stroke-width="2"/></svg>`;
+  G = { D, n, X, Y, H, B, W: W - R }; const sc = $('#scrub'); sc.max = n - 1; at(S.cur == null ? n - 1 : Math.min(S.cur, n - 1));
+}
+function at(i, peek) {
+  if (!G) return; const { D, n, X, Y, H, B } = G; if (!peek) { S.cur = i === n - 1 ? null : i; $('#clr').setAttribute('width', X(i) + 1); $('#scrub').value = i; }
+  let p = D.p[i]; for (let j = i; p == null && j > 0;) p = D.p[--j]; $('#cx').setAttribute('d', `M${X(i)} 0V${H - B}`); $('#dot').setAttribute('cx', X(i)); $('#dot').setAttribute('cy', Y(p ?? 0));
+  const k = SIDE[stance(D.w[i])], q = D.c[i] * acct(); $('#read').innerHTML = `<div><span class="sm mut">Date</span><b>${day(D.d[i])}</b></div><div><span class="sm mut">Price</span><b>${price(p)}</b></div><div><span class="sm mut">Models said</span><b class="${k[1]}">${k[2]} ${k[0]}</b></div><div><span class="sm mut">Pretend result<span class="lg"> since ${day(D.d[0])}</span></span><b class="${q >= .5 ? 'L' : q <= -.5 ? 'S' : ''}">${usd(q, 1)}</b></div>`;
+}
+function stop() { clearInterval(S.timer); S.timer = 0; const b = $('#pb'); if (b) b.textContent = '▶ Replay'; }
+function play() { if (S.timer) return stop(); if (!G) return; let i = S.cur == null ? 0 : S.cur; const inc = Math.max(1, Math.round(G.n / 180)); $('#pb').textContent = '❚❚ Pause'; at(i); S.timer = setInterval(() => { i = Math.min(G.n - 1, i + inc); at(i); if (i === G.n - 1) stop(); }, 45); }
+
+// ---------- trust
+function trust(v) {
+  const V = S.st.verdict, t = V.tests, T = [['Built on', 'The models learned from these years, so doing well here is expected.'], ['Checked on', 'Years held back. A fair first check.'], ['Never seen', 'The real exam: locked away until the models were final.']], x = t[S.per] || t[0]; if (!x) { v.innerHTML = '<p>No tests yet.</p>'; return; }
+  const c = (l, k, val, good, note) => `<div class="card"><h3>${h(l, k)}</h3><div class="big num ${good == null ? '' : good ? 'L' : 'S'}">${val}</div><p class="sm mut">${note}</p></div>`;
+  v.innerHTML = `<div class="wrap"><h1>${V.status === 'failed' ? 'Not yet. The models failed the test that matters.' : V.status === 'confirmed' ? 'The models passed their unseen test.' : 'Not proven yet.'}</h1><p class="mut">Click a period to see how $100 would have done.</p><div class="g3">${t.map((q, i) => `<button class="card pick" data-per="${i}" aria-pressed="${i === S.per}"><h3>${i + 1}. ${T[i]?.[0] || esc(q.label)} · ${esc(q.period)}</h3><div class="big num ${q.end100 >= 100 ? 'L' : 'S'}">$100 → $${Math.round(q.end100).toLocaleString('en-US')}</div><p class="sm mut">${T[i]?.[1] || ''}</p></button>`).join('')}</div>
+  <div class="card"><div class="plot" id="eq" style="height:210px;margin:0"></div></div><div class="g4">${c('Reward for risk (Sharpe)', 'sharpe', x.sharpe.toFixed(2).replace('-', '−'), x.sharpe >= .5, 'You asked for 2.0')}${c('Trades won', 'won', pct(x.trades_won, 0), x.trades_won >= .65, 'You asked for 65%')}${c('Worst fall', 'dd', pct(x.maxdd, 0), x.maxdd >= -.2, 'Limit was 20%')}${c('Beat random timing', 'null', pct(x.null, 0), x.null >= .95, 'Needed 95%')}</div></div>`; equity();
+}
+function equity() {
+  const e = S.st.equity, sec = e.sections, a = sec[S.per]?.from || '', b = sec[S.per + 1]?.from || '9999', I = e.d.map((d, i) => i).filter(i => e.d[i] >= a && e.d[i] < b), host = $('#eq'); if (I.length < 2) { host.innerHTML = '<p class="mut">No history for this period.</p>'; return; }
+  const V = I.map(i => e.v[i] / e.v[Math.max(0, I[0] - 1)] * 100), n = V.length, W = host.clientWidth, H = host.clientHeight, L = Math.log(Math.min(...V, 95)), U = Math.log(Math.max(...V, 105)), X = i => i / (n - 1) * (W - 56), Y = x => 8 + (U - Math.log(x)) / (U - L) * (H - 34), tick = [50, 60, 70, 80, 90, 100, 110, 120, 140, 160, 200, 300, 500, 800, 1000, 1500, 2000].filter(x => Math.log(x) >= L && Math.log(x) <= U).filter((x, i, A) => !i || Y(A[i - 1]) - Y(x) > 0); let last = 1e9, g = ''; tick.forEach(x => { const y = Y(x); if (last - y < 22) return; last = y; g += `<path class="grid" d="M0 ${y}H${W - 56}"/><text class="ax" x="${W - 48}" y="${y + 4}">$${x}</text>`; });
+  for (let q = 0; q < 6; q++) { const i = Math.round((q + .5) / 6 * (n - 1)); g += `<text class="ax" text-anchor="middle" x="${X(i)}" y="${H - 4}">${new Date(e.d[I[i]] + 'T12:00').toLocaleDateString('en-GB', n > 400 ? { year: 'numeric' } : { month: 'short', year: '2-digit' })}</text>`; }
+  host.innerHTML = `<svg role="img" aria-label="Simulated growth of $100">${g}<path class="grid" style="stroke:var(--mut)" stroke-dasharray="4 4" d="M0 ${Y(100)}H${W - 56}"/><path class="ln" d="${V.map((x, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(x).toFixed(1)).join('')}"/><circle r="5" id="ed" fill="var(--ink)" cx="${X(n - 1)}" cy="${Y(V[n - 1])}"/></svg>`;
+  host.onpointermove = ev => { const i = clamp(Math.round((ev.clientX - host.getBoundingClientRect().left) / (W - 56) * (n - 1)), 0, n - 1); $('#ed').setAttribute('cx', X(i)); $('#ed').setAttribute('cy', Y(V[i])); tip(ev.clientX, ev.clientY, `${day(e.d[I[i]])}: $${V[i].toFixed(0)}`); }; host.onpointerleave = () => { $('#tip').hidden = true; $('#ed').setAttribute('cx', X(n - 1)); $('#ed').setAttribute('cy', Y(V[n - 1])); };
+}
+
+// ---------- money
+const toA = x => Math.round(10 ** (3.301 + x / 1000 * 2.699) / 100) * 100, toX = a => (Math.log10(a) - 3.301) / 2.699 * 1000;
+function money(v) {
+  const s = S.st.settings, p = S.st.paper;
+  v.innerHTML = `<div class="wrap"><h1>What would this mean for my money?</h1><p class="mut">Drag the slider. Everything in the app follows. It’s all pretend money.</p><div class="g2"><div class="card"><h3>Account size</h3><div style="display:flex;align-items:center;gap:14px;margin-top:6px"><input class="money num" id="am" inputmode="numeric" aria-label="Account size in dollars" value="${usd(s.account)}"><input type="range" id="as" min="0" max="1000" value="${toX(s.account)}" aria-label="Account size"></div></div><div class="card"><h3>How much risk?</h3><div class="seg" style="margin-top:8px;width:max-content">${[[.5, 'Careful'], [1, 'Normal'], [1.5, 'Bold']].map(([k, l]) => `<button data-risk="${k}" aria-pressed="${s.risk === k}" style="padding:9px 24px;font-size:14px">${l}</button>`).join('')}</div></div></div><div id="mo"></div>
+  <div class="card" style="margin-top:14px;display:flex;align-items:center;gap:20px"><div><h3>Practice account, since ${day(p.start)}</h3><div class="big num" id="pa"></div></div><p class="mut sm" style="max-width:460px">${p.v.length > 1 ? `The models have been running forward for ${p.v.length - 1} trading days. Last day ${pct(p.today, 2, 1)}, worst fall ${pct(p.maxdd, 1)}.` : 'It starts with the next day of prices. Open the app now and then to see how the models do from here.'}</p></div></div>`; amounts();
+}
+function amounts() {
+  const st = S.st, A = acct(), r = st.risk, sg = st.signals.filter(s => s.side !== 'FLAT'), ok = sg.filter(s => Math.abs(s.contracts) >= .5), row = (l, x, m, neg) => `<div class="kv"><span>${l}</span><div class="hb"><i style="${x < 0 ? 'right:50%' : 'left:50%'};width:${Math.abs(x) / m * 50}%;background:var(--${x < 0 ? 'short' : 'long'})"></i></div><b class="num" style="text-align:right">${usd(x * A, 1)}</b></div>`, mx = Math.max(1e-9, ...r.stress.map(x => Math.abs(x.pnl)));
+  if (!$('#mo')) return; $('#pa').textContent = usd(A * st.paper.value / 100);
+  $('#mo').innerHTML = `<div class="g3" style="margin-bottom:0"><div class="card"><h3>A normal day</h3><div class="big num">± ${usd(r.vol / 15.87 * A)}</div><p class="sm mut">Two days in three move less than this.</p></div><div class="card"><h3>The worst day in recent years</h3><div class="big num S">${usd(r.worst_day * A)}</div><p class="sm mut">If you held today’s positions. It could be worse.</p></div><div class="card"><h3>Positions big enough to trade</h3><div class="big num">${ok.length} of ${sg.length}</div><p class="sm mut">${ok.length ? esc(ok.slice(0, 3).map(s => s.name).join(', ')) + (ok.length > 3 ? ' and more' : '') : 'Every one is less than half a ' + h('contract', 'contract') + ' at this size.'}</p></div></div><div class="card" style="margin-top:14px"><h2>If something big happened tomorrow</h2><div style="margin-top:6px">${r.stress.map(x => row(esc(x.name), x.pnl, mx)).join('').replaceAll('class="kv"', 'class="kv" style="grid-template-columns:250px 1fr 84px"')}</div></div>`;
+}
+let deb = 0; function setting(o) { Object.assign(S.st.settings, o); clearTimeout(deb); amountsSoft(); deb = setTimeout(async () => { try { const n = await api.set_settings(S.st.settings); if (!n?.signals) return; S.st = n; if (S.tab === 'money') amounts(); frame(); } catch { say('Couldn’t save that setting.'); } }, 180); }
+function amountsSoft() { if ($('#am') && document.activeElement !== $('#am')) $('#am').value = usd(acct()); }
+const say = t => { $('#say').textContent = t; };
+
+// ---------- ships
+function ships(v) {
+  const N = { Hormuz: 'Persian Gulf exit', 'Bab el-Mandeb': 'Red Sea entrance', Suez: 'Red Sea to Europe', 'Cape of Good Hope': 'The long way round Africa', Malacca: 'Route to China and Japan' }, L = S.st.ships;
+  v.innerHTML = `<div class="wrap"><h1>Are oil tankers getting through?</h1><p class="mut">Average tankers a day over the last week, compared with 2019–25. The models don’t use this: it didn’t predict prices when we tested it.</p>${L.length ? `<div class="sc">${L.map(s => { const norm = 1 + s.vs_normal > .001 ? s.per_day / (1 + s.vs_normal) : null; return `<div class="card ${s.alert ? 'al' : ''}"><h2>${esc(s.name)}</h2><p class="sm mut">${N[s.name] || ''}</p><div class="big num" style="margin-top:10px">${s.per_day.toFixed(s.per_day < 10 ? 1 : 0)}<span class="sm mut" style="font-weight:500;letter-spacing:0"> a day</span></div><div class="hb" style="margin:8px 0"><i style="left:0;width:${clamp(1 + s.vs_normal, .015, 1.4) / 1.4 * 100}%;background:var(--${s.alert ? 'short' : 'long'})"></i><i style="left:71.4%;width:2px;background:var(--ink)"></i></div><p class="sm"><b class="${s.alert ? 'S' : ''}">${pct(s.vs_normal, 0, 1)}</b> <span class="mut">vs normal${norm ? ` (about ${norm.toFixed(0)})` : ''}</span></p></div>`; }).join('')}</div><p class="sm mut" style="margin-top:12px">The upright line marks normal. Data to ${day(L[0].data_to)}, IMF PortWatch. Ships that switch off their trackers aren’t counted.</p>` : '<div class="card" style="margin-top:16px">No ship data right now. Press Update to try again.</div>'}</div>`;
+}
+
+// ---------- tour and tips
+const TOUR = [['.list', 'Pick a market', 'Crude is at the top. Arrows show which way the models lean. Type to search.'], ['#plot', 'See what the models did', 'Green shading: they expected a rise. Orange: a fall. Move your mouse across it to see any day.'], ['.play', 'Press Replay', 'Watch the models trade day by day and see whether the pretend account wins or loses.'], ['#think', 'Read the reason', 'Two models vote. The bars show how strongly each one leans, and why.'], ['[data-tab=trust]', 'Then check the score', 'The models failed on prices they hadn’t seen, so this is for practice, not real trades.']];
+function tour(i) {
+  S.step = i; const o = $('#over'); if (i < 0 || i >= TOUR.length) { S.step = -1; o.innerHTML = ''; if (S.st && !S.st.settings.tour) { S.st.settings.tour = true; api.set_settings(S.st.settings).catch(() => {}); } return; }
+  if (S.tab !== 'markets') { S.tab = 'markets'; render(); } const [q, t, b] = TOUR[i], e = $(q); if (!e) return tour(-1); const r = e.getBoundingClientRect(), P = 6;
+  o.innerHTML = `<div class="veil" style="background:none" data-act="skip"></div><div class="hole" style="left:${r.left - P}px;top:${r.top - P}px;width:${r.width + 2 * P}px;height:${r.height + 2 * P}px"></div><div class="pop" role="dialog" aria-label="${t}"><h2>${t}</h2><p class="mut">${b}</p><div class="f"><span class="sm mut">${i + 1} of ${TOUR.length}</span><div class="sp"></div><button class="btn" data-act="skip">Skip</button><button class="btn pri" data-act="next">${i === TOUR.length - 1 ? 'Done' : 'Next'}</button></div></div>`; 
+  const p = $('.pop'), z = p.getBoundingClientRect(); let x = r.right + 18, y = r.top; if (x + z.width > innerWidth - 10) x = r.left - z.width - 18; if (x < 10) { x = clamp(r.left + r.width / 2 - z.width / 2, 10, innerWidth - z.width - 10); y = r.bottom + 16; if (y + z.height > innerHeight - 10) y = r.top - z.height - 16; if (y < 10) y = innerHeight - z.height - 30; } p.style.left = x + 'px'; p.style.top = clamp(y, 10, innerHeight - z.height - 10) + 'px'; $('[data-act=next]', p).focus();
+}
+function tip(x, y, t) { const e = $('#tip'); e.textContent = t; e.hidden = false; const b = e.getBoundingClientRect(); e.style.left = clamp(x + 14, 8, innerWidth - b.width - 8) + 'px'; e.style.top = clamp(y + 18 + b.height > innerHeight ? y - b.height - 12 : y + 18, 8, innerHeight) + 'px'; }
+
+// ---------- events
 document.addEventListener('click', e => {
-  const q = s => e.target.closest(s); let b;
-  if ((b = q('[data-tab]'))) go(b.dataset.tab); else if ((b = q('[data-go]'))) go(b.dataset.go); else if ((b = q('[data-open]'))) openMarket(b.dataset.open, b);
-  else if ((b = q('[data-class]'))) { S.cls = b.dataset.class; render(); $$('[data-class]').find(k => k.dataset.class === S.cls)?.focus(); }
-  else if (q('#flats')) { S.flats = !S.flats; render(); $('#flats')?.focus(); } else if (q('[data-refresh]') || q('#refresh')) refresh();
+  const b = e.target.closest('[data-tab],[data-act],[data-m],[data-r],[data-f],[data-per],[data-risk]'); if (!b) return; const d = b.dataset;
+  if (d.tab) { if (S.step >= 0) tour(-1); S.tab = d.tab; render(); } else if (d.m) pick(d.m); else if (d.r) { stop(); S.range = +d.r; S.cur = null; $$('[data-r]').forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); }
+  else if (d.f) { S.f = d.f; $$('[data-f]').forEach(x => x.setAttribute('aria-pressed', x === b)); rows(); } else if (d.per) { S.per = +d.per; const y = $('#view').scrollTop; trust($('#view')); $('#view').scrollTop = y; $(`[data-per="${S.per}"]`).focus(); }
+  else if (d.risk) { $$('[data-risk]').forEach(x => x.setAttribute('aria-pressed', x === b)); setting({ risk: +d.risk }); } else ({ refresh, play, boot, tour: () => tour(0), next: () => tour(S.step + 1), skip: () => tour(-1) })[d.act]?.();
 });
+document.addEventListener('input', e => { const t = e.target; if (t.id === 'q') { S.q = t.value; rows(); } if (t.id === 'scrub') { stop(); at(+t.value); } if (t.id === 'as') setting({ account: toA(+t.value) }); });
+document.addEventListener('change', e => { if (e.target.id === 'am') { const a = clamp(+e.target.value.replace(/[^\d.]/g, '') || acct(), 100, 1e8); e.target.value = usd(a); $('#as').value = toX(a); setting({ account: a }); } });
+document.addEventListener('pointermove', e => { const t = e.target, q = t.closest?.('.help'), p = t.closest?.('#plot'); if (q) tip(e.clientX, e.clientY, q.dataset.t || HELP[q.dataset.h]); else if (!t.closest?.('#eq')) $('#tip').hidden = true; if (S.timer || !G || S.tab !== 'markets') return; if (p) at(clamp(Math.round((e.clientX - p.getBoundingClientRect().left) / G.W * (G.n - 1)), 0, G.n - 1), true); else if (S.peek) at(S.cur ?? G.n - 1); S.peek = !!p; });
 document.addEventListener('keydown', e => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'r') { e.preventDefault(); refresh(); return; }
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (S.open) {
-    if (e.key === 'Escape') { e.preventDefault(); closeMarket(); }
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); step(1); } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
-    else if (e.key === 'Tab') { const f = $$('button:not([disabled]),[tabindex="0"],summary', drawer).filter(k => k.offsetParent), a = f[0], z = f[f.length - 1], c = document.activeElement; if (e.shiftKey && (c === a || c === drawer)) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && c === z) { e.preventDefault(); a.focus(); } }
-    return;
-  }
-  const n = +e.key, c = document.activeElement; if (n >= 1 && n <= TABS.length && hasData(S.st)) go(TABS[n - 1][0]);
-  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && c?.matches('.row,[data-tab]')) { const l = $$(c.matches('.row') ? 'button.row' : '[data-tab]'), k = l[l.indexOf(c) + (e.key === 'ArrowDown' ? 1 : -1)]; if (k) { e.preventDefault(); k.focus(); } }
+  if (!S.st) return; if (S.step >= 0) { if (e.key === 'Escape') tour(-1); if (e.key === 'ArrowRight') tour(S.step + 1); return; } if (e.metaKey || e.ctrlKey || e.altKey) { if (e.key.toLowerCase() === 'k') { e.preventDefault(); if (S.tab !== 'markets') { S.tab = 'markets'; render(); } $('#q').focus(); } return; }
+  const inQ = e.target.id === 'q'; if (e.target.tagName === 'INPUT' && !inQ) return; if (inQ && e.key === 'Enter') { const l = shown(); if (l[0]) pick(l[0].id); return; } if (inQ && !e.key.startsWith('Arrow')) return;
+  if (S.tab === 'markets' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { const l = shown(), i = l.findIndex(s => s.id === S.sel), n = l[clamp(i + (e.key === 'ArrowDown' ? 1 : -1), 0, l.length - 1)]; if (n) { e.preventDefault(); pick(n.id); } }
+  else if (S.tab === 'markets' && e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); play(); } else if ('1234'.includes(e.key)) { S.tab = ['markets', 'trust', 'money', 'ships'][e.key - 1]; render(); }
 });
-$('#main').addEventListener('scroll', hideTip); drawer.addEventListener('scroll', hideTip);
+let rz = 0; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (!S.st) return; if (S.tab === 'markets') draw(); if (S.tab === 'trust') equity(); if (S.step >= 0) tour(S.step); }, 80); });
 
-/* ---------- connection ---------- */
-const nativeReady = () => typeof window.pywebview?.api?.get_state === 'function';
-function connect() { // resolves to the app's functions, null in a plain browser, undefined if the app window never answers
-  return new Promise(res => {
-    if (nativeReady()) return res(window.pywebview.api);
-    const t0 = Date.now(), iv = setInterval(() => { const inApp = window.pywebview || window.webkit?.messageHandlers; if (nativeReady()) fin(window.pywebview.api); else if (Date.now() - t0 > (inApp ? 30000 : 1200)) fin(inApp ? undefined : null); }, 50);
-    const fin = v => { clearInterval(iv); res(v); };
-  });
-}
-async function sampleApi() {
-  const st = await (await fetch('sample_state.json')).json(), wait = ms => new Promise(r => setTimeout(r, ms)), copy = () => JSON.parse(JSON.stringify(st));
-  return { get_state: async () => copy(), refresh: async () => { await wait(2500); return copy(); }, open_url: async u => { window.open(u, '_blank', 'noopener'); },
-    set_settings: async ({ account, risk }) => { const k = risk / st.settings.risk, a = account / st.settings.account; st.signals.forEach(x => { x.weight *= k; x.contracts *= k * a; }); ['vol', 'gross', 'worst_day'].forEach(q => st.risk[q] *= k); st.risk.stress.forEach(q => q.pnl *= k); Object.keys(st.risk.by_class).forEach(q => st.risk.by_class[q] *= k); st.settings = { account, risk }; return copy(); } };
-}
-async function boot() {
-  if (S.loading) return; S.fatal = null; S.loading = true; working(true, 'Opening'); render(); let first = false;
-  try {
-    const a = await connect(); if (a === undefined) throw new Error('The window could not reach the models. Close the app and open it again.');
-    api = a || await sampleApi(); const st = await api.get_state(); S.sample = !a; S.loading = false; accept(st); first = !hasData(S.st) && !S.st.error;
-  } catch (e) { api = null; S.loading = false; S.fatal = String(e?.message || e); render(); }
-  working(false); if (first) refresh();
-}
-addEventListener('pywebviewready', () => { if (S.sample && nativeReady()) { S.sample = false; api = null; S.st = null; boot(); } });
+// ---------- data
+const native = () => window.pywebview?.api?.get_state ? window.pywebview.api : null;
+async function connect() { if (native()) return native(); if (location.protocol === 'http:' && !location.search.includes('native') && !window.pywebview) { await new Promise(r => setTimeout(r, 400)); if (!native() && !window.pywebview) return sample(); } for (let i = 0; i < 100; i++) { if (native()) return native(); await new Promise(r => setTimeout(r, 100)); } throw Error('The window couldn’t reach the models. Close the app and open it again.'); }
+async function sample() { const st = await (await fetch('sample_state.json')).json(), c = () => JSON.parse(JSON.stringify(st)); return { get_state: async () => c(), refresh: async () => (await new Promise(r => setTimeout(r, 1200)), c()), set_settings: async o => { const k = o.risk / st.settings.risk, a = o.account / st.settings.account; st.signals.forEach(s => { s.weight *= k; s.pnl *= k; s.contracts *= k * a; }); ['vol', 'gross', 'worst_day'].forEach(q => st.risk[q] *= k); st.risk.stress.forEach(q => q.pnl *= k); st.settings = { ...o }; return c(); } }; }
+async function refresh() { if (S.busy) return; S.busy = true; frame(); try { S.st = await api.refresh(); say('Prices updated.'); } catch (e) { S.st.error = 'The update didn’t work.'; } S.busy = false; S.cur = null; render(); }
+async function boot() { S.fatal = null; S.st = null; render(); try { api = await connect(); S.st = await api.get_state(); } catch (e) { S.fatal = e?.message || String(e); } render(); if (S.st?.signals.length && !S.st.settings.tour) tour(0); }
 boot();
 })();

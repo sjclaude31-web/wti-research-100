@@ -21,3 +21,4 @@ state = {
 }
 
 weight, contracts (signed), pnl and every risk figure already include the saved account and risk settings. tests[] also has vol and trades. by_class is longs minus shorts.
+series[].c is the cumulative pretend result as a share of the account, risk included. settings.tour is true once the tour was seen.
