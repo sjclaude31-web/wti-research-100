@@ -46,3 +46,14 @@ Two of ~25 tried signals were admitted (four-speed trend; yearly-refit ridge). R
 | Winning trades | 21% | 19% | 20% |
 Caveats: 2.7 years is short (standard error ~0.6); the Yahoo feed is worse than adjusted futures (2012-Mar 2024 Sharpe 0.26 vs 0.53),
 so part of the gap may be data quality. The period is now spent: do not tune on it. WTI alone: 0.42 / -0.05 / -0.56.
+
+# Volatility premium with a contango filter (VOL_PREREG.md): FAILED the sealed test
+| Net Sharpe (max drawdown, months won) | to 2018 | 2019-Mar 2024 | Apr 2024-Dec 2026 (sealed) |
+|---|---|---|---|
+| V1 short VIX futures in contango | 0.42 (-15%, 53%) | 0.57 (-9%, 60%) | **-0.67 (-22%, 55%)** |
+| V2 sell WTI variance when OVX > realised | -0.04 (-26%, 65%) | -0.47 (-34%, 71%) | **-0.13 (-15%, 77%)** |
+| V3 both | 0.37 (-24%, 61%) | -0.10 (-28%, 65%) | **-0.59 (-22%, 61%)** |
+V2 is the 65% trap: it wins 65-77% of the time and still loses money, because rare losses are huge (March 2020: -25% in a month).
+The first run had a sign bug in V1 (pandas minus on booleans inverts them), spotted from an impossible beta; the table is the
+corrected run of the committed rule, so the sealed period was seen once by the wrong V1 first. V2 was unaffected.
+V2 is a synthetic variance proxy built on Yahoo data, not traded option prices. April 2024 onward is now spent for these rules too.
