@@ -5,3 +5,5 @@ news/
 research/locked/
 engine_state.json
 seen.json
+my_data/
+.venv/

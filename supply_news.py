@@ -140,10 +140,13 @@ def _out_dir():
 def _arcgis_query(session, where, page=1000, max_pages=3):
     rows = []
     for i in range(max_pages):
-        r = session.get(PORTWATCH_URL, params={
-            "where": where, "outFields": "*", "f": "json",
-            "orderByFields": "date DESC", "resultOffset": i * page,
-            "resultRecordCount": page}, timeout=30)
+        q = {"where": where, "outFields": "*", "f": "json",
+             "orderByFields": "date DESC", "resultOffset": i * page,
+             "resultRecordCount": page}
+        try:
+            r = session.get(PORTWATCH_URL, params=q, timeout=10)
+        except requests.RequestException:              # slow server: one retry
+            r = session.get(PORTWATCH_URL, params=q, timeout=10)
         r.raise_for_status()
         j = r.json()
         if "error" in j:
