@@ -8,4 +8,3 @@ seen.json
 my_data/
 .venv/
 !desk/feed_validation.csv
-!desk/demo_prices.pkl

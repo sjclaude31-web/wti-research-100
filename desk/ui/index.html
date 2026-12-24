@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>WTI Desk</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#view">Skip to content</a>
+<div id="app">
+  <aside class="side">
+    <div class="brand"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14M3 10h14M3 16h14M5 4v12M15 4v12" /></svg>WTI Desk</div>
+    <nav id="nav" aria-label="Sections"></nav>
+    <div class="side-foot">
+      <div id="asof"></div>
+      <button id="refresh" class="btn wide" type="button"><span class="spin" aria-hidden="true"></span><span id="refresh-label">Refresh</span></button>
+      <p>Results are simulated. This app never places orders.</p>
+    </div>
+  </aside>
+  <main id="main">
+    <div id="progress" hidden></div>
+    <div id="notices" role="status"></div>
+    <div id="view" tabindex="-1"></div>
+  </main>
+</div>
+<div id="scrim" hidden></div>
+<section id="drawer" role="dialog" aria-modal="true" aria-labelledby="d-title" tabindex="-1" hidden></section>
+<div id="tip" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>This window needs JavaScript.</noscript>
+<script src="app.js"></script>
+</body>
+</html>

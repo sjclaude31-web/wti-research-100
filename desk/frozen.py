@@ -16,5 +16,6 @@ def why(model, ret, f):
     """Plain words for the app."""
     r = ret.fillna(0); m = lambda n: (1 + r.iloc[-n:]).prod() - 1; s = float(np.nan_to_num(f.iloc[-1])); way = "up" if s > 0 else "down"
     if abs(s) < .1: return "No clear trend." if model == "trend" else "The learned pattern is neutral."
+    if model == "trend" and s * m(63) < 0: return f"The longer trend still points {way} ({m(252):+.1%} over a year), despite {m(63):+.1%} in 3 months."
     if model == "trend": return f"The trend points {way}: {m(63):+.1%} over 3 months, {m(252):+.1%} over a year."
     return f"In past data, setups like this one tended to go {way} over the next month."

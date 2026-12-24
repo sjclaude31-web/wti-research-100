@@ -19,3 +19,5 @@ state = {
  "risk": {"vol": .10, "gross": 2.1, "worst_day": -.03, "by_class": {"Oil": .2, ...}, "stress": [{"name": "Oil gaps down 25%", "pnl": -.04}]},
  "ships": [{"name": "Hormuz", "per_day": .6, "vs_normal": -.99, "alert": true, "data_to": "2026-12-20"}]
 }
+
+weight, contracts (signed), pnl and every risk figure already include the saved account and risk settings. tests[] also has vol and trades. by_class is longs minus shorts.

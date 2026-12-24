@@ -1,0 +1,31 @@
+name: Build Mac app
+on: { push: { paths: ["desk/**", "research/lab.py", "supply_news.py", ".github/workflows/mac-app.yml"], branches: [main] }, workflow_dispatch: {} }
+permissions: { contents: write }
+jobs:
+  build:
+    strategy: { fail-fast: false, matrix: { include: [ { os: macos-14, arch: arm64 }, { os: macos-15-intel, arch: x86_64 } ] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r desk/requirements.txt pyinstaller
+      - run: python desk/main.py --selftest
+      - run: >
+          pyinstaller --noconfirm --windowed --name "WTI Desk" --paths desk --paths research --paths .
+          --add-data "desk/ui:ui" --add-data "desk/track.json:."
+          --hidden-import supply_news --collect-data yfinance --collect-all curl_cffi desk/main.py
+      - name: Check the packaged app
+        run: |
+          "dist/WTI Desk.app/Contents/MacOS/WTI Desk" --selftest
+          export WTI_DESK_HOME="$RUNNER_TEMP/home" SMOKE_OUT="$RUNNER_TEMP/smoke.txt"; mkdir -p "$WTI_DESK_HOME"
+          ("dist/WTI Desk.app/Contents/MacOS/WTI Desk" --smoke & P=$!; sleep 25; screencapture -x "$RUNNER_TEMP/shot.png" || true; wait $P)
+        timeout-minutes: 4
+      - run: cd dist && ditto -c -k --keepParent "WTI Desk.app" "WTI-Desk-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "check-${{ matrix.arch }}", path: "${{ runner.temp }}/s*.*", if-no-files-found: ignore }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view mac-latest >/dev/null 2>&1 || gh release create mac-latest --title "WTI Desk for Mac" --notes "Newest build. Signals only, never places orders." || true
+          gh release upload mac-latest "dist/WTI-Desk-${{ matrix.arch }}.zip" --clobber

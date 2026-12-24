@@ -33,3 +33,16 @@ Reproduce: data/fetch_universe.py, research/diversified.py (add --raw for the pr
 | Fractional contracts (ideal) | 0.52 | 0.15 | -15.8% |
 $12k at 15% vol: 0.08 / -0.06. Drawdowns are % of starting capital; 1987-2018 drawdowns were 41-52%.
 Not tuned further. Reproduce: research/small_account.py.
+
+# Swarm 2: automatic price-only model on 23 markets. FAILED the sealed test
+Two of ~25 tried signals were admitted (four-speed trend; yearly-refit ridge). Rules fixed in SWARM2_PREREG.md, model frozen in git before opening.
+| Net of costs | 1990-2018 (built on) | 2019-Mar 2024 (check) | Apr 2024-Dec 2026 (sealed, opened once) |
+|---|---|---|---|
+| Sharpe | 0.86 | 0.58 | **-0.71** |
+| Return a year | 9.5% | 6.3% | -7.5% |
+| Max drawdown | -19.6% | -11.8% | **-29.7%** |
+| $100 becomes | $1,318 | $136 | **$80** |
+| Beats random timing | 96% | 73% | 3% |
+| Winning trades | 21% | 19% | 20% |
+Caveats: 2.7 years is short (standard error ~0.6); the Yahoo feed is worse than adjusted futures (2012-Mar 2024 Sharpe 0.26 vs 0.53),
+so part of the gap may be data quality. The period is now spent: do not tune on it. WTI alone: 0.42 / -0.05 / -0.56.

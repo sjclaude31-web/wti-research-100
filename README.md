@@ -1,18 +1,14 @@
 # wti-research-100
 
-## Run the app
+## Install the Mac app
 
-**Mac:** open Terminal, paste this, and press Return. Next time, just double-click `start_mac.command` in the `WTI-desk` folder in your home folder.
+Open Terminal, paste this, press Return:
 
 ```bash
-mkdir -p ~/WTI-desk && curl -fsSL https://github.com/sjclaude31-web/wti-research-100/archive/refs/heads/main.tar.gz | tar xz --strip-components=1 -C ~/WTI-desk && open ~/WTI-desk && ~/WTI-desk/start_mac.command
+cd /tmp && curl -fL -o wti-desk.zip "https://github.com/sjclaude31-web/wti-research-100/releases/download/mac-latest/WTI-Desk-$(uname -m).zip" && mkdir -p ~/Applications && rm -rf ~/Applications/"WTI Desk.app" && ditto -x -k wti-desk.zip ~/Applications && open ~/Applications/"WTI Desk.app"
 ```
 
-Pasting it again updates the app and keeps your log.
-
-**Windows:** green **Code** button, **Download ZIP**, extract it, and double-click `start_windows.bat`.
-
-Your trade log is saved in the `my_data` folder, which git ignores.
+It runs the frozen models on live Yahoo prices and follows them with simulated money. **The models failed their unseen test**, so the signals are for watching, not trading. It never places orders. Paste the command again to update.
 
 ## What is here
 
@@ -20,6 +16,7 @@ WTI crude research: decision tools plus backtests. **No strategy here passed its
 
 | Path | What it is |
 |---|---|
+| `desk/` | The Mac app: engine, frozen models, live price feed, interface |
 | `crude_checklist.py` | Trade checklist, regime-break override, decision log, `review()` |
 | `supply_news.py` | Chokepoint, SEC filing and news scanner |
 | `wti_engine.py` | Carry signal and position monitor (signals only, sends no orders) |
