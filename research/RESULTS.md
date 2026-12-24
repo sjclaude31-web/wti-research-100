@@ -57,3 +57,22 @@ V2 is the 65% trap: it wins 65-77% of the time and still loses money, because ra
 The first run had a sign bug in V1 (pandas minus on booleans inverts them), spotted from an impossible beta; the table is the
 corrected run of the committed rule, so the sealed period was seen once by the wrong V1 first. V2 was unaffected.
 V2 is a synthetic variance proxy built on Yahoo data, not traded option prices. April 2024 onward is now spent for these rules too.
+
+# Swarm 3: curve-based strategies (three researchers + red team). Holdout verdict: WEAK, no usable edge
+Rules in s3/PREREG.md, model frozen in git before 2019-Mar 2024 was opened once (s3/open_holdout.py).
+| Family (development 1990-2018, net of costs) | Logged trials | Result |
+|---|---|---|
+| Curve signals ranked across 36 commodities | 15 | best Sharpe 0.39, none admitted (costs) |
+| Calendar spreads, WTI-Brent, cracks | 21 | none admitted; daily spread versions -4 to -8 net |
+| WTI timing from curve and Brent | 20 | one admitted: curve composite, 0.61 |
+
+| WTI curve composite, 10% vol | Sharpe | Return/yr | Max DD | $100 becomes |
+|---|---|---|---|---|
+| Development 1991-2018 | 0.61 | 6.1% | -20.5% | $475 |
+| **Holdout 2019-Mar 2024** | **0.11** | 1.2% | **-26.2%** | $104 |
+| Always long WTI, same holdout | 0.46 | 4.9% | -22.3% | $126 |
+
+Holdout beats 25% of random timings. Red team found no look-ahead but put the deflated Sharpe probability at 0.71-0.81 (bar 0.95).
+Kelly: on a shrunk Sharpe of 0.06, full Kelly is a 6% vol target and quarter Kelly 1.4%, which is close to not trading.
+"WTI" here is the pysystemtrade December contract (rolled once a year), not the monthly front.
+2019-Mar 2024 is now spent for these families. COT positioning and EIA inventories were not tested (sites blocked).
