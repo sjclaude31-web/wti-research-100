@@ -21,9 +21,10 @@ def one(f):
     near=x.CARRY.where(m>0,x.PRICE); far=x.PRICE.where(m>0,x.CARRY)
     carry=((near/far-1)/m.abs()*12).where(m!=0)          # annualised, + = backwardation
     return pd.DataFrame({"ret":ret,"price":x.PRICE,"carry":carry,"roll":roll.astype(int),"contract":x.PRICE_CONTRACT})
-P={k:one(v) for k,v in SRC.items()}
-panel=pd.concat(P,axis=1).swaplevel(axis=1).sort_index(axis=1)
-panel=panel[panel.index>="1986-07-01"]
-panel[panel.index<="2018-12-31"].to_pickle(os.path.join(H,"dev.pkl"))
-panel.to_pickle(os.path.join(H,"locked","full.pkl"))
-for a,b in (("2013","2018"),("2019","2024")): print(a,b,"data-quality check, corr with CL:",panel["ret"].loc[a:b].corr()["CL"].round(2).to_dict())
+if __name__=="__main__":
+  P={k:one(v) for k,v in SRC.items()}
+  panel=pd.concat(P,axis=1).swaplevel(axis=1).sort_index(axis=1)
+  panel=panel[panel.index>="1986-07-01"]
+  panel[panel.index<="2018-12-31"].to_pickle(os.path.join(H,"dev.pkl"))
+  panel.to_pickle(os.path.join(H,"locked","full.pkl"))
+  for a,b in (("2013","2018"),("2019","2024")): print(a,b,"data-quality check, corr with CL:",panel["ret"].loc[a:b].corr()["CL"].round(2).to_dict())
