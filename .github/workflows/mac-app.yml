@@ -3,7 +3,7 @@ on: { push: { paths: ["desk/**", "research/lab.py", "supply_news.py", ".github/w
 permissions: { contents: write }
 jobs:
   build:
-    strategy: { fail-fast: false, matrix: { include: [ { os: macos-15, arch: arm64, np: macosx_11_0_arm64 }, { os: macos-15-intel, arch: x86_64, np: macosx_10_13_x86_64 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: macos-26, arch: arm64, np: macosx_11_0_arm64 }, { os: macos-15-intel, arch: x86_64, np: macosx_10_13_x86_64 } ] } }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
