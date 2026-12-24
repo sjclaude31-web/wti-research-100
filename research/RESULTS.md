@@ -22,3 +22,14 @@ Winning trades 33-39%, payoff about 3.3x. Requested bar (Sharpe 2.0, 65% wins) N
 The fix blocks markets with frozen prices or uneconomic costs; ethanol alone cost 3.4%/yr in the first run. It was made
 after seeing 2019-24, so 0.59 is not a clean out-of-sample figure. In 2019-24 it beats 70% of random timings; alpha t = 0.7.
 Reproduce: data/fetch_universe.py, research/diversified.py (add --raw for the preregistered run).
+
+# Small-account version (15 micro/mini markets, whole contracts): FAILS its preregistered bar
+| Account, 10% vol target | Sharpe 1987-2018 | Sharpe 2019-Mar 2024 | Max DD 2019-24 |
+|---|---|---|---|
+| $12k | -0.14 | -0.53 | -19.3% |
+| $25k | 0.28 | 0.16 | -17.7% |
+| $50k | 0.38 | -0.20 | -21.4% |
+| $100k | 0.44 | 0.15 | -16.5% |
+| Fractional contracts (ideal) | 0.52 | 0.15 | -15.8% |
+$12k at 15% vol: 0.08 / -0.06. Drawdowns are % of starting capital; 1987-2018 drawdowns were 41-52%.
+Not tuned further. Reproduce: research/small_account.py.
