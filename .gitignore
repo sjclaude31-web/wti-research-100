@@ -15,3 +15,5 @@ research/s4/locked/
 !research/forward/performance.csv
 !research/geo/odds.csv
 !research/geo/leadlag.csv
+# temporary dashboard documents
+.dash/
